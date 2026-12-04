@@ -1,0 +1,37 @@
+name: wv-bench-paymenter
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: paymenter
+      MARIADB_USER: paymenter
+      MARIADB_PASSWORD: bench
+      MARIADB_ROOT_PASSWORD: bench
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  app:
+    image: ghcr.io/paymenter/paymenter:${PAYMENTER_VERSION:-v1.5.4}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./seed.php:/bench/seed.php:ro
+    ports:
+      - "127.0.0.1:${APP_PORT:-8089}:80"
+    environment:
+      APP_ENV: production
+      APP_KEY: base64:d2hpdGV2aW5lLWJlbmNoLW9ubHktbm90LXNlY3JldCE=
+      APP_URL: http://localhost:${APP_PORT:-8089}
+      DB_CONNECTION: mariadb
+      DB_HOST: db
+      DB_PORT: "3306"
+      DB_DATABASE: paymenter
+      DB_USERNAME: paymenter
+      DB_PASSWORD: bench
+      CACHE_STORE: array
+      SESSION_DRIVER: cookie
+      QUEUE_CONNECTION: database
