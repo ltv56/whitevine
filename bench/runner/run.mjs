@@ -167,7 +167,8 @@ const result = {
     memoryGB: Math.round(os.totalmem() / 2 ** 30),
     docker: sh("docker", ["version", "--format", "{{.Server.Version}}"]),
     commit: sh("git", ["rev-parse", "HEAD"]),
-    dirty: Boolean(sh("git", ["status", "--porcelain"])),
+    // changes to the measured code only; result files written by earlier runs don't count
+    dirty: Boolean(sh("git", ["status", "--porcelain", "--", "..", ":(exclude)../results"])),
   },
   versions: [],
 };
