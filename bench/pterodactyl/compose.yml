@@ -28,7 +28,7 @@ services:
       cache:
         condition: service_started
     volumes:
-      - ./seed.php:/bench/seed.php:ro
+      - ./cases:/bench/cases:ro
       - panel-var:/app/var
     ports:
       - "127.0.0.1:${APP_PORT:-8090}:80"
