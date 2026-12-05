@@ -5,12 +5,13 @@ const unescapeHtml = (s) =>
 
 export function session(base) {
   const jar = new Map();
+  const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
 
   async function request(url, init = {}) {
     const res = await fetch(url, {
       ...init,
       redirect: "manual",
-      headers: { ...init.headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") },
+      headers: { ...init.headers, cookie: cookieHeader() },
     });
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(";");
@@ -31,19 +32,36 @@ export function session(base) {
       .find((s) => JSON.parse(s).memo.name === component);
     if (!token || !uri || !snapshot) throw new Error(`no Livewire component ${component} on ${path}`);
 
-    return async (method, updates) => {
-      const r = await request(base + new URL(uri, base).pathname, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-livewire": "" },
-        body: JSON.stringify({ _token: token, components: [{ snapshot, updates, calls: [{ path: "", method, params: [] }] }] }),
-      });
+    // the request a call would send, so other senders can send it instead
+    const describe = (method, updates) => ({
+      method: "POST",
+      url: base + new URL(uri, base).pathname,
+      headers: { "content-type": "application/json", "x-livewire": "", cookie: cookieHeader() },
+      body: JSON.stringify({ _token: token, components: [{ snapshot, updates, calls: [{ path: "", method, params: [] }] }] }),
+    });
+
+    const call = async (method, updates) => {
+      const { url, headers, body: payload } = describe(method, updates);
+      const { cookie, ...rest } = headers; // request() adds the jar's cookies itself
+      const r = await request(url, { method: "POST", headers: rest, body: payload });
       const body = await r.text();
       if (r.status !== 200) throw new Error(`${method} -> ${r.status} ${body.slice(0, 300)}`);
       return JSON.parse(body);
     };
+    call.describe = describe;
+    return call;
   }
 
   return { open };
+}
+
+// Paymenter answers an accepted action with a redirect in the Livewire reply.
+export function redirected({ body }) {
+  try {
+    return Boolean(JSON.parse(body).components?.[0]?.effects?.redirect);
+  } catch {
+    return false;
+  }
 }
 
 // Logs in through the auth.login component and returns the session.
