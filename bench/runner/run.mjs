@@ -2,7 +2,7 @@
 // protocol: a sequential control, then concurrent rounds at each concurrency.
 // Each round seeds fresh rows, sends the attack, checks a SQL invariant.
 //
-//   node bench/runner/run.mjs <case dir> [--sender node] [--rounds 50] [--out result.json]
+//   node bench/runner/run.mjs <case dir> [--sender node|race-the-web] [--rounds 50] [--out result.json]
 //
 // The SQL invariant is the ground truth for every round. The sender only decides
 // how the requests go out. Two response-only detectors are recorded next to it, so
@@ -54,7 +54,7 @@ if (![rounds, sequentialRounds, ...concurrencies].every((n) => Number.isInteger(
   throw new Error("rounds, sequential-rounds and concurrency must be positive integers");
 }
 if (concurrencies.some((n) => n < 2)) throw new Error("concurrency must be at least 2");
-if (opt.sender !== "node") throw new Error(`unknown sender "${opt.sender}"`);
+if (!["node", "race-the-web"].includes(opt.sender)) throw new Error(`unknown sender "${opt.sender}"`);
 
 const caseDir = path.resolve(positionals[0]);
 const spec = JSON.parse(readFileSync(path.join(caseDir, "case.json"), "utf8"));
@@ -207,7 +207,10 @@ const result = {
 
 let sender;
 try {
-  sender = nodeSender();
+  sender =
+    opt.sender === "race-the-web"
+      ? await (await import("../baselines/race-the-web/sender.mjs")).raceTheWebSender()
+      : nodeSender();
   result.protocol.sender = sender.name;
 
   for (const label of labels) {
