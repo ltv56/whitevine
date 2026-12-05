@@ -47,14 +47,17 @@ for (const file of files) {
   // Response-only detectors, scored against the SQL invariant as ground truth.
   // Caught: of the rounds where the invariant broke, how many the detector flagged.
   // False alarms: of the rounds where it held, how many the detector flagged.
+  // The sequential control counts too: its rounds are the cleanest held rounds, and
+  // a version whose concurrent rounds all break has no other held rounds to score.
   const rows = [];
   for (const v of r.versions) {
-    for (const m of v.modes.filter((m) => m.mode === "concurrent" && m.perRound[0]?.detectors)) {
+    for (const m of v.modes.filter((m) => m.perRound[0]?.detectors)) {
       const violated = m.perRound.filter((x) => x.violated);
       const clean = m.perRound.filter((x) => !x.violated);
+      const mode = m.mode === "sequential" ? "sequential" : `concurrency ${m.concurrency}`;
       for (const [key, label] of Object.entries(DETECTORS)) {
         rows.push(
-          `| ${v.version} (${v.label}) | concurrency ${m.concurrency} | ${label} | ` +
+          `| ${v.version} (${v.label}) | ${mode} | ${label} | ` +
             `${ratio(violated.filter((x) => x.detectors[key]).length, violated.length)} | ` +
             `${ratio(clean.filter((x) => x.detectors[key]).length, clean.length)} |`,
         );
