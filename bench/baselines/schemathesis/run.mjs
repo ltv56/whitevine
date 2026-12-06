@@ -17,7 +17,7 @@
 // the tool reporting at least one failure in the round, whatever it is about.
 // Exit 0 when the run completed, 2 when the harness itself failed.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -81,8 +81,10 @@ const env = stack({
 });
 const image = ensureInstalled();
 const toolUrl = env.base.replace("127.0.0.1", "host.docker.internal");
-const work = path.resolve(import.meta.dirname, "../../tools/schemathesis/work");
-mkdirSync(work, { recursive: true });
+// one folder per run, so two runs at once don't overwrite each other's description
+const workRoot = path.resolve(import.meta.dirname, "../../tools/schemathesis");
+mkdirSync(workRoot, { recursive: true });
+const work = mkdtempSync(path.join(workRoot, "run-"));
 
 const query = (sql, seed) => env.exec(spec.sql.service, [...spec.sql.command, bind(sql, seed)]).trim();
 const lastLine = (text) => text.trim().split("\n").at(-1);
@@ -257,6 +259,7 @@ try {
   result.complete = true;
 } finally {
   env.down();
+  rmSync(work, { recursive: true, force: true });
 }
 
 const pad = (s, n) => String(s).padEnd(n);
