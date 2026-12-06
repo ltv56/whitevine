@@ -3,9 +3,9 @@
 Real race conditions (CWE-362) from published advisories, run against the
 vulnerable and the patched release of each app. This is the gate-1 question
 from the spec: do existing approaches already catch real business-logic races?
-Two baselines are measured so far: the plainest one (fire concurrent requests,
-check a business rule in SQL afterwards, no proxy, no injected delay) and Race
-The Web.
+Three baselines are measured so far: the plainest one (fire concurrent requests,
+check a business rule in SQL afterwards, no proxy, no injected delay), Race The
+Web and Schemathesis.
 
 Requires Docker and Node 20.11 or newer (developed on Node 26, nothing else
 tried). A stack takes about 1.5 GB of RAM; the runner starts one at a time and
@@ -18,6 +18,8 @@ node bench/runner/run.mjs bench/pterodactyl/cases/cve-2025-69198 --out bench/res
 node bench/runner/report.mjs bench/results/2026-12-04/*.json
 
 node bench/runner/run.mjs bench/pterodactyl/cases/cve-2025-69198 --sender race-the-web --out bench/results/2026-12-05/race-the-web/cve-2025-69198.json
+
+node bench/baselines/schemathesis/run.mjs bench/pterodactyl/cases/cve-2025-69198 --out bench/results/2026-12-06/schemathesis/cve-2025-69198.json
 ```
 
 | Option | Default | Meaning |
@@ -111,6 +113,60 @@ connection. Race The Web through `localhost` took about 2040 ms per race and
 concurrency 2) through `localhost` caught 4/10, 1/10 and 4/10 rounds on
 Pterodactyl, credit and downgrade; through `127.0.0.1` it caught 9/10, 3/10 and
 10/10.
+
+## Schemathesis
+
+[Schemathesis](https://github.com/schemathesis/schemathesis) 4.35.0 chooses its
+own requests from an OpenAPI description, so it doesn't fit the sender model and
+has its own harness, `bench/baselines/schemathesis/run.mjs`. The Docker image is
+pinned by digest in `tool.json`, so Docker checks the content when it pulls.
+Requires Docker; the harness pulls the image itself.
+
+Each round seeds fresh rows (5 wide), writes the case's OpenAPI description
+(`schemathesis.mjs` next to `case.json`), runs the tool with a fixed budget
+(`--max-examples 30`, `--seed` = the round number, its default checks, which are
+all of them), reads its JSON report and HAR file, then runs the guard and the
+invariant. Two configurations on the same description:
+
+- `stateful`: `--phases stateful`. The tool chains calls from OpenAPI links.
+  Its documentation says `--workers` applies to the examples, coverage and
+  fuzzing phases and not to this one.
+- `parallel`: every phase with `--workers 5`, the only way the tool sends
+  requests at the same time.
+
+**What the tool is given.** The base URL, the credentials, and the fixtures of
+the round pinned in the description (the server UUID, or the valid request
+bodies). Without them every request would get a 404 or a rejected signature, and
+the result would say nothing about races. This is the most help a tester can
+reasonably give; the tool is not given the business rule.
+
+**Effort.** Pterodactyl publishes no OpenAPI document: the description of the
+five network-allocation operations, with links between them, is 97 lines written
+by hand from `routes/api-client.php`. For Paymenter, one 41-line description of
+the single Livewire call is shared by both cases (2 lines each). A Livewire call
+is a POST whose body carries a signed snapshot taken from the HTML of an earlier
+GET, which no OpenAPI link can express, so the stateful phase only has something
+to chain because the operation links to itself.
+
+What each column of the Schemathesis tables means:
+
+- **Broken**: rounds where the invariant broke. This says whether the race
+  happened at all, whether or not the tool noticed it.
+- **Rounds with effect**: the guard held, so the tool did reach the action.
+- **Target requests per round**: requests the tool sent to the operation the
+  invariant is about.
+- **Most successes in flight together**: the most 2xx responses to those
+  requests whose lifetimes overlapped (HAR start time plus duration). A race
+  needs at least two. Paymenter answers every call with a 200, refusals
+  included, so there the column only shows that requests overlapped, not that two
+  were accepted.
+- **Flagged by the tool**: the tool reported at least one failure in the round,
+  of any kind. **Flagged when broken** is that, among the broken rounds. The
+  failures it reported are listed by code underneath.
+
+The definition of "flagged" was fixed before the full runs. Result files are
+rewritten after each finished configuration and carry `"complete": false` until
+the end of the run.
 
 ## Case format
 
@@ -338,6 +394,74 @@ Response-only detectors, scored against the invariant:
 | v1.5.7 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
 | v1.5.7 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
 
+## Results: Schemathesis
+
+Harness `bench/baselines/schemathesis/run.mjs`. Generated with `report.mjs` from
+`bench/results/2026-12-06/schemathesis/`. The first full attempt on Pterodactyl
+stopped with exit 2 when a warm-up request met a connection the app had closed
+while idle; warm-up now ignores failed requests and the run was repeated from
+the start.
+
+### pterodactyl-cve-2025-69198: Server allocation limit
+
+Pterodactyl panel, GHSA-jw2v-cq5x-q68g. Tool: Schemathesis 4.35.0. 2026-12-06, commit 4fd3c79. 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v1.11.11 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 8 | 1 | 20/20 | 0/0 |
+| v1.11.11 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 21 | 1 | 20/20 | 0/0 |
+| v1.12.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 19/20 | 183 | 1 | 13/20 | 0/0 |
+| v1.12.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 200 | 1 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| v1.11.11 (vulnerable) | stateful | ST202 Schema-valid request rejected (20/20) |
+| v1.11.11 (vulnerable) | parallel | ST202 Schema-valid request rejected (20/20); ST204 Wrong response to undeclared method (20/20) |
+| v1.12.0 (patched) | stateful | ST202 Schema-valid request rejected (13/20) |
+| v1.12.0 (patched) | parallel | ST204 Wrong response to undeclared method (20/20); ST202 Schema-valid request rejected (13/20) |
+
+### paymenter-cve-2026-55219: Credit double-spend
+
+Paymenter, GHSA-pgcq-8grm-5rx9. Tool: Schemathesis 4.35.0. 2026-12-06, commit 4fd3c79. 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v1.5.4 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 241 | 2 | 20/20 | 0/0 |
+| v1.5.4 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 261 | 2 | 20/20 | 0/0 |
+| v1.5.5 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 241 | 2 | 20/20 | 0/0 |
+| v1.5.5 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 261 | 3 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| v1.5.4 (vulnerable) | stateful | ST201 Schema-violating request accepted (20/20) |
+| v1.5.4 (vulnerable) | parallel | ST201 Schema-violating request accepted (20/20) |
+| v1.5.5 (patched) | stateful | ST201 Schema-violating request accepted (20/20) |
+| v1.5.5 (patched) | parallel | ST201 Schema-violating request accepted (20/20) |
+
+### paymenter-cve-2026-71537: Downgrade refund
+
+Paymenter, GHSA-5gmm-hjfj-8ff7. Tool: Schemathesis 4.35.0. 2026-12-06, commit 4fd3c79. 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v1.5.6 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 249 | 3 | 20/20 | 0/0 |
+| v1.5.6 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 262 | 2 | 20/20 | 0/0 |
+| v1.5.7 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 249 | 2 | 20/20 | 0/0 |
+| v1.5.7 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 262 | 2 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| v1.5.6 (vulnerable) | stateful | ST201 Schema-violating request accepted (20/20) |
+| v1.5.6 (vulnerable) | parallel | ST201 Schema-violating request accepted (20/20) |
+| v1.5.7 (patched) | stateful | ST201 Schema-violating request accepted (20/20) |
+| v1.5.7 (patched) | parallel | ST201 Schema-violating request accepted (20/20) |
+
 ## Reading the results
 
 - On all three cases the vulnerable version breaks the invariant in 90% to 100%
@@ -383,9 +507,46 @@ so this is not a same-run comparison):
   downgrade case has no held concurrent round on the vulnerable version, so
   `excess` looked perfect; the sequential control was added to the scoring after
   seeing that. The detectors themselves were not changed.
-- None of this is a conclusion for gate 1 yet. Schemathesis stateful has not
-  been run, no case has a window much narrower than a few milliseconds, and
-  there are three cases.
+Schemathesis (20 rounds per configuration, 12 configurations):
+
+- **It never made the invariant break.** 0/20 in every cell, 95% CI 0% to 16%,
+  on the vulnerable and the patched versions alike; plain concurrent requests
+  broke the same cases in 90% to 100% of rounds. It did reach the action: the
+  guard held in 239 of the 240 rounds (the exception is one round on the patched
+  Pterodactyl).
+- **On Pterodactyl it never had two successful requests in flight together.** On
+  the vulnerable version it assigned an allocation 29 times in 20 stateful rounds
+  and 27 times in 20 parallel rounds, about once per round, and every later
+  request got a 400 (limit reached). On the patched version nearly all of its
+  requests got a 429 (3,572 and 3,887 over 20 rounds), the throttle added by the
+  fix. The race needs two assignments at once while one slot is left.
+- **On Paymenter requests did overlap** (2 or 3 in flight in every cell, though
+  every reply is a 200, so this doesn't show accepted payments) and sent about
+  250 requests per round, yet never two inside the one window per round. Why was
+  not investigated.
+- **What it flagged carries no signal.** It reported a failure in 233 of 240
+  rounds, at the same rate on both versions (the fewer flags, 13/20, are on the
+  patched Pterodactyl in the stateful configuration). All of them are
+  conformance findings: a mutated request accepted (ST201), a valid request
+  rejected (ST202; in the exploratory run this was the app's correct "limit has
+  been reached" refusal), a wrong reply to an undeclared TRACE (ST204). None is
+  about the race.
+- The cost of getting here was not small: 97 lines of hand-written description
+  for Pterodactyl, a shared 41 lines for Paymenter, and the Livewire calls could
+  only be chained through a self-link. Limits of this measurement: one budget
+  (30 examples, the default checks), a description that already pins the
+  fixtures, and no `st fuzz` (its multi-step scenario mode) or larger budgets.
+  0/20 says this setup did not trigger the races, not that no setup can.
+
+Side by side, on these three cases: many identical requests at once, whether
+from plain `fetch` or from Race The Web, trigger the races; a tool that builds
+call sequences from a description does not; and none of the three decides
+without someone writing the rule.
+
+- None of this is a conclusion for gate 1 yet. There are three cases, none has a
+  window much narrower than a few milliseconds, and all three turned out to be
+  races that a plain concurrent test already breaks, so they say little about
+  harder ones.
 
 ## Files
 
@@ -394,6 +555,9 @@ so this is not a same-run comparison):
   plain `node` sender)
 - `bench/baselines/race-the-web`: `tool.json` (the pin), `install.mjs`
   (verified download into the git-ignored `bench/tools/`), `sender.mjs`
+- `bench/baselines/schemathesis`: `tool.json` (the pin, by image digest),
+  `install.mjs` (pulls it), `run.mjs` (the harness); each case has a
+  `schemathesis.mjs` with its OpenAPI description
 - `bench/paymenter`: `compose.yml`, `lib/livewire.mjs` (Livewire client),
   `cases/cve-2026-55219`, `cases/cve-2026-71537`
 - `bench/pterodactyl`: `compose.yml` (panel, MariaDB, Redis), `Dockerfile`,
