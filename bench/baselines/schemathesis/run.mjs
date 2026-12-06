@@ -228,7 +228,16 @@ const result = {
   case: { id: spec.id, title: spec.title, app: spec.app, advisory: spec.advisory },
   protocol: { rounds, configs, workers, maxExamples, width, warmupSeconds },
   env: environment(),
+  complete: false,
   versions: [],
+};
+
+// The file is rewritten after every finished configuration, so a failure late in a
+// long run doesn't lose what was already measured. "complete" is false until the end.
+const save = () => {
+  if (!opt.out) return;
+  mkdirSync(path.dirname(path.resolve(opt.out)), { recursive: true });
+  writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
 };
 
 try {
@@ -236,14 +245,16 @@ try {
     const version = spec.versions[label];
     console.log(`\n=== ${spec.id} ${label} ${version} (schemathesis ${result.tool.version})`);
     await env.up(version, spec.stack.healthPath);
-    const modes = [];
+    const entry = { label, version, configs: [] };
+    result.versions.push(entry);
     for (const config of configs) {
       console.log(` ${config}, ${rounds} rounds (warm-up ${warmupSeconds}s)`);
       await warmUp({ base: env.base, healthPath: spec.stack.healthPath, concurrency: width, seconds: warmupSeconds });
-      modes.push(await runConfig(config));
+      entry.configs.push(await runConfig(config));
+      save();
     }
-    result.versions.push({ label, version, configs: modes });
   }
+  result.complete = true;
 } finally {
   env.down();
 }
@@ -258,8 +269,5 @@ for (const v of result.versions) {
   }
 }
 
-if (opt.out) {
-  mkdirSync(path.dirname(path.resolve(opt.out)), { recursive: true });
-  writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
-  console.log(`\nwrote ${opt.out}`);
-}
+save();
+if (opt.out) console.log(`\nwrote ${opt.out}`);

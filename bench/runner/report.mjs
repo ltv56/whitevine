@@ -29,6 +29,7 @@ function printToolRun(r) {
       `${p.rounds} rounds per configuration, --max-examples ${p.maxExamples}, \`parallel\` is --workers ${p.workers}, ${p.warmupSeconds}s warm-up. ` +
       `${env.platform}, ${env.cpus} CPUs, ${env.memoryGB} GB, Docker ${env.docker}.\n`,
   );
+  if (r.complete === false) console.log("**Incomplete run: configurations after the last one listed are missing.**\n");
   console.log(
     "| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |",
   );
