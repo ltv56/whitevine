@@ -1,0 +1,10 @@
+{
+  "name": "Schemathesis",
+  "version": "4.35.0",
+  "license": "MIT",
+  "source": "https://github.com/schemathesis/schemathesis",
+  "tag": "v4.35.0",
+  "commit": "4b373e638a7dafe7beb71411565e0e03fa25f398",
+  "image": "schemathesis/schemathesis",
+  "digest": "sha256:ea0be63919ce3aec1fb4b1a3d26e20981af9696271b71cf23f37e3a7acd7339e"
+}
