@@ -49,6 +49,8 @@ const { values: opt, positionals } = parseArgs({
   },
 });
 if (positionals.length !== 1) throw new Error("usage: node run.mjs <case dir> [options]");
+// A failed run must not leave an older file at --out that reads as its result.
+if (opt.out) rmSync(opt.out, { force: true });
 
 const rounds = Number(opt.rounds);
 const workers = Number(opt.workers);
@@ -58,6 +60,7 @@ const warmupSeconds = Number(opt["warmup-seconds"]);
 if (![rounds, workers, maxExamples, width].every((n) => Number.isInteger(n) && n >= 1)) {
   throw new Error("rounds, workers, max-examples and width must be positive integers");
 }
+if (!Number.isFinite(warmupSeconds) || warmupSeconds < 0) throw new Error("warmup-seconds must be a number, 0 or more");
 
 const CONFIGS = {
   stateful: ["--phases", "stateful"],

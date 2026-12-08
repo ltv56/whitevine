@@ -13,7 +13,7 @@
 // Exit 0 when the run completed (read the table for what it found), 2 when the
 // harness itself failed. A round where the attack had no effect is a harness
 // failure, never a pass.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -45,12 +45,14 @@ const { values: opt, positionals } = parseArgs({
   },
 });
 if (positionals.length !== 1) throw new Error("usage: node run.mjs <case dir> [options]");
+// A failed run must not leave an older file at --out that reads as its result.
+if (opt.out) rmSync(opt.out, { force: true });
 
 const rounds = Number(opt.rounds);
 const sequentialRounds = Number(opt["sequential-rounds"]);
 const concurrencies = opt.concurrency.split(",").map(Number);
 const warmupSeconds = Number(opt["warmup-seconds"]);
-if (!(warmupSeconds >= 0)) throw new Error("warmup-seconds must be 0 or more");
+if (!Number.isFinite(warmupSeconds) || warmupSeconds < 0) throw new Error("warmup-seconds must be a number, 0 or more");
 if (![rounds, sequentialRounds, ...concurrencies].every((n) => Number.isInteger(n) && n >= 1)) {
   throw new Error("rounds, sequential-rounds and concurrency must be positive integers");
 }
