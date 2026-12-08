@@ -231,8 +231,14 @@ days left of a 30 day cycle, so one downgrade refunds (20 - 5) * 15 / 30 = 7.5.
 Calls `doUpgrade` on the upgrade page N times at once, with `upgrade` set to the
 cheaper product. In a violated round the credit is 15.00 (two refunds).
 
+The invariant sums the user's credit rows: Paymenter looks up the credit row and
+creates it if there is none, so two refunds racing on a fresh user can land in
+two rows of 7.5 each. The guard also checks that at least one refund arrived, so
+a round where none was paid fails instead of passing as safe.
+
 ```sql
-SELECT user_id, amount FROM credits WHERE user_id = {userId} AND amount > {refund}
+SELECT user_id, SUM(amount) AS credit FROM credits WHERE user_id = {userId}
+GROUP BY user_id HAVING SUM(amount) > {refund}
 ```
 
 ### CVE-2025-69198: server allocation limit
