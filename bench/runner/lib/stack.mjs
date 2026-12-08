@@ -14,7 +14,10 @@ export function stack({ dir, versionEnv, portEnv, port }) {
     });
 
   return {
-    base: `http://localhost:${port}`,
+    // Not "localhost": compose publishes IPv4 only, and a client that tries ::1 first
+    // waits about 2 s on Windows for the refused connection. That delay is random
+    // per connection and skews any sender that opens its own connections.
+    base: `http://127.0.0.1:${port}`,
 
     down: () => {
       try {
