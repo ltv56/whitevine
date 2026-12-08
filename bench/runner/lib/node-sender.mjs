@@ -5,9 +5,13 @@
 export const countUnique = (responses) =>
   new Set(responses.filter((r) => !r.error).map((r) => `${r.status}\0${r.body}`)).size;
 
+// A request with no answer by then counts as failed, instead of holding the round
+// (and the run) forever.
+const REQUEST_TIMEOUT_MS = 30_000;
+
 async function one({ method, url, headers, body }) {
   try {
-    const res = await fetch(url, { method, headers, body, redirect: "manual" });
+    const res = await fetch(url, { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
     return { status: res.status, body: await res.text() };
   } catch (err) {
     return { error: String(err?.cause?.message ?? err?.message ?? err) };

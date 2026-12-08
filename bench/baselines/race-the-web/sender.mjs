@@ -16,9 +16,12 @@ import { countUnique } from "../../runner/lib/node-sender.mjs";
 import { ensureInstalled } from "./install.mjs";
 
 const API = "http://127.0.0.1:8000";
+// /start returns when every request of the race has an answer or failed; a target
+// that never answers would otherwise hold the run forever.
+const API_TIMEOUT_MS = 120_000;
 
 const listening = () =>
-  fetch(`${API}/get/config`).then(
+  fetch(`${API}/get/config`, { signal: AbortSignal.timeout(2000) }).then(
     () => true,
     () => false,
   );
@@ -28,6 +31,7 @@ async function post(route, body) {
     method: "POST",
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Race The Web ${route} -> HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
