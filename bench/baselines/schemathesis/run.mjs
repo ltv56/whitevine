@@ -22,6 +22,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { environment } from "../../runner/lib/environment.mjs";
+import { lock } from "../../runner/lib/lock.mjs";
 import { bind } from "../../runner/lib/sql.mjs";
 import { stack } from "../../runner/lib/stack.mjs";
 import { percent, wilson } from "../../runner/lib/stats.mjs";
@@ -79,6 +80,7 @@ const env = stack({
   portEnv: spec.stack.portEnv,
   port: Number(process.env[spec.stack.portEnv] ?? spec.stack.port),
 });
+const unlockStack = lock(`stack-${path.basename(path.resolve(caseDir, spec.stack.dir))}`);
 const image = ensureInstalled();
 const toolUrl = env.base.replace("127.0.0.1", "host.docker.internal");
 // one folder per run, so two runs at once don't overwrite each other's description
@@ -278,6 +280,7 @@ try {
 } finally {
   if (started) env.down();
   rmSync(work, { recursive: true, force: true });
+  unlockStack();
 }
 
 const pad = (s, n) => String(s).padEnd(n);

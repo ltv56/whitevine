@@ -12,6 +12,7 @@
 // - it splits headers at ":" and cookies at "=" and silently keeps only the middle
 //   piece, so values containing those characters are refused here instead
 import { spawn } from "node:child_process";
+import { lock } from "../../runner/lib/lock.mjs";
 import { countUnique } from "../../runner/lib/node-sender.mjs";
 import { ensureInstalled } from "./install.mjs";
 
@@ -73,7 +74,12 @@ async function race({ count, targets }) {
 }
 
 export async function raceTheWebSender() {
-  if (await listening()) throw new Error(`something already listens on ${API}, the fixed address of Race The Web's API`);
+  // the lock closes the gap between "nothing listens" and the spawn, when two runs start together
+  const unlockApi = lock("race-the-web-api");
+  if (await listening()) {
+    unlockApi();
+    throw new Error(`something already listens on ${API}, the fixed address of Race The Web's API`);
+  }
 
   const exe = await ensureInstalled();
   const child = spawn(exe, [], { stdio: "ignore", windowsHide: true });
@@ -95,6 +101,7 @@ export async function raceTheWebSender() {
   process.once("SIGTERM", onSignal);
   const stop = () => {
     kill();
+    unlockApi();
     process.off("exit", kill);
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);

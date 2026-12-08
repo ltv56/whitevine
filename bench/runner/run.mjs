@@ -18,6 +18,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { environment } from "./lib/environment.mjs";
+import { lock } from "./lib/lock.mjs";
 import { nodeSender } from "./lib/node-sender.mjs";
 import { bind } from "./lib/sql.mjs";
 import { stack } from "./lib/stack.mjs";
@@ -75,6 +76,7 @@ const env = stack({
   portEnv: spec.stack.portEnv,
   port: Number(process.env[spec.stack.portEnv] ?? spec.stack.port),
 });
+const unlockStack = lock(`stack-${path.basename(path.resolve(caseDir, spec.stack.dir))}`);
 
 const query = (sql, seed) => env.exec(spec.sql.service, [...spec.sql.command, bind(sql, seed)]).trim();
 const lastLine = (text) => text.trim().split("\n").at(-1);
@@ -205,6 +207,7 @@ try {
 } finally {
   await sender?.close();
   if (started && !opt.keep) env.down();
+  unlockStack();
 }
 
 const pad = (s, n) => String(s).padEnd(n);
