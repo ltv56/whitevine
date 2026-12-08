@@ -325,6 +325,19 @@ SELECT id, storage FROM users WHERE id = {attackerId} AND storage > {maxStorage}
   so `compose.yml` pulls the official `cloudreve/cloudreve` image by tag
   instead of building from source. No Redis container: unset
   `CR_CONF_Redis.Server` falls back to an embedded KV store.
+- The seed is plain SQL run against the `db` service (no PHP/Node/Python in
+  the app image to run a seed script in): it mutates group 2's `max_storage`
+  and inserts a fresh user, matching the password scheme
+  (`salt:SHA2(password+salt,256)`) and the default migration's groups
+  (`inventory/migration.go` seeds group IDs 1/2/3 on first boot; a storage
+  policy already exists from that same migration).
+- First attempt returned `attackerId`/`maxStorage`/`size` as JSON strings,
+  not numbers (`JSON_OBJECT()` on a plain `@variable` quotes it); `bind()`
+  rejects non-numbers, so the seed casts each with `CAST(... AS UNSIGNED)`.
+  Caught by a curl spike before writing the full case.
+- `4.18.0` adds `Tx.ReserveStorage`, an atomic `UPDATE ... WHERE storage <=
+  maxTotal - size` as the transaction's first write, so the account's own row
+  serializes concurrent reservations instead of a stale read-then-check.
 
 ### CVE-2026-48505: MFA recovery code reuse
 
@@ -372,19 +385,6 @@ HAVING COUNT(*) > 1
   times did this code let a full login complete": a successful login
   regenerates the session, which the database driver saves as a new row, so
   counting rows by `user_id` counts completed logins.
-- The seed is plain SQL run against the `db` service (no PHP/Node/Python in
-  the app image to run a seed script in): it mutates group 2's `max_storage`
-  and inserts a fresh user, matching the password scheme
-  (`salt:SHA2(password+salt,256)`) and the default migration's groups
-  (`inventory/migration.go` seeds group IDs 1/2/3 on first boot; a storage
-  policy already exists from that same migration).
-- First attempt returned `attackerId`/`maxStorage`/`size` as JSON strings,
-  not numbers (`JSON_OBJECT()` on a plain `@variable` quotes it); `bind()`
-  rejects non-numbers, so the seed casts each with `CAST(... AS UNSIGNED)`.
-  Caught by a curl spike before writing the full case.
-- `4.18.0` adds `Tx.ReserveStorage`, an atomic `UPDATE ... WHERE storage <=
-  maxTotal - size` as the transaction's first write, so the account's own row
-  serializes concurrent reservations instead of a stale read-then-check.
 
 ## Results: plain concurrent requests
 
@@ -498,9 +498,18 @@ Filament, GHSA-mc5j-f6wx-h9qh. Sender: node fetch. 2026-12-08, commit 656ff34 (u
 | 4.11.5 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
 
 Another wide-window case: broken 100% at both concurrency 2 and 5 on the
-vulnerable version (every round's two or five submissions all succeeded,
-each creating its own session row), 0% on the patched version (one session
-per round; the rest landed on `419` or `500`, both expected).
+vulnerable version, 0% on the patched version (one session per round; the
+rest landed on `419` or `500`, both expected). On the vulnerable version
+both submissions won in every round at concurrency 2; at concurrency 5, 2 to
+5 of the 5 did (all 5 in 32 of 50 rounds, the others hit `419` after a
+winner regenerated the shared session), each win creating its own session
+row.
+
+The sequential control holds for a different reason than the app's own
+check: its second submission reuses the session, whose CSRF token the first
+login just rotated, so it gets `419` before it reaches the recovery-code
+check. The invariant holds on it, but it says nothing about the check itself
+(Measurement 1 looked at the check with two fresh sessions instead).
 
 ## Results: Race The Web
 
@@ -672,7 +681,7 @@ What the tool reported, in how many rounds:
 
 - On all seven cases the vulnerable version breaks the invariant in 90% to 100%
   of rounds under concurrency, the sequential control and the patched version
-  never do (the interval for 0/50 is 0% to 7%), and one request failed in 4,320
+  never do (the interval for 0/50 is 0% to 7%), and one request failed in 5,040
   (Snipe-IT, see its table). The difference between versions is the race, not a
   broken harness.
 - Snipe-IT, AVideo, Cloudreve and Filament are wide-window cases: Snipe-IT,
