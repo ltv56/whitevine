@@ -159,11 +159,18 @@ async function runConfig(config) {
     const { requests } = await prepareRound({ base: env.base, seed, concurrency: width });
     const { openapi, headers, target } = described.build({ seed, requests });
     writeFileSync(path.join(work, "openapi.json"), JSON.stringify(openapi, null, 2));
+    // The round's credentials go in a config file in the work folder rather than on the
+    // docker command line, where any local process can read them. Schemathesis expands
+    // ${NAME} in config values, so a literal "${" is written as "$${".
+    const toml = Object.entries(headers)
+      .map(([name, value]) => `${JSON.stringify(name)} = ${JSON.stringify(value.replaceAll("${", "$${"))}`)
+      .join("\n");
+    writeFileSync(path.join(work, "schemathesis.toml"), `[headers]\n${toml}\n`);
 
     const args = [
       "run", "--rm", "-v", `${work}:/work`, image,
+      "--config-file", "/work/schemathesis.toml",
       "run", "/work/openapi.json", "--url", toolUrl,
-      ...Object.entries(headers).flatMap(([name, value]) => ["-H", `${name}: ${value}`]),
       ...CONFIGS[config],
       "--max-examples", String(maxExamples), "--seed", String(round),
       "--request-timeout", "10", "--no-color",
