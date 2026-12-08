@@ -19,8 +19,46 @@ const ratio = (k, n) => {
   return `${k}/${n} (${percent(lo)}-${percent(hi)})`;
 };
 
+// A tool that picks its own requests (schema 3, see baselines/schemathesis/run.mjs).
+function printToolRun(r) {
+  const { protocol: p, env, tool } = r;
+  const commit = env.commit ? ` ${env.commit.slice(0, 7)}${env.dirty ? " (uncommitted changes)" : ""}` : "";
+  console.log(`### ${r.case.id}: ${r.case.title}\n`);
+  console.log(
+    `${r.case.app}, ${r.case.advisory}. Tool: ${tool.name} ${tool.version}. ${env.date.slice(0, 10)}, commit${commit}. ` +
+      `${p.rounds} rounds per configuration, --max-examples ${p.maxExamples}, \`parallel\` is --workers ${p.workers}, ${p.warmupSeconds}s warm-up. ` +
+      `${env.platform}, ${env.cpus} CPUs, ${env.memoryGB} GB, Docker ${env.docker}.\n`,
+  );
+  if (r.complete === false) console.log("**Incomplete run: configurations after the last one listed are missing.**\n");
+  console.log(
+    "| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |",
+  );
+  console.log("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
+  const reported = [];
+  for (const v of r.versions) {
+    for (const c of v.configs) {
+      console.log(
+        `| ${v.version} (${v.label}) | ${c.config} | ${c.broken}/${c.rounds} | ${percent(c.rate)} | ` +
+          `${percent(c.ci95[0])}-${percent(c.ci95[1])} | ${c.effectRounds}/${c.rounds} | ${Math.round(c.targetRequests / c.rounds)} | ` +
+          `${c.maxOverlapOk} | ${c.flaggedRounds}/${c.rounds} | ${c.brokenAndFlagged}/${c.broken} |`,
+      );
+      const codes = Object.entries(c.failureRounds).map(([code, n]) => `${code} ${c.failureTitles[code]} (${n}/${c.rounds})`);
+      reported.push(`| ${v.version} (${v.label}) | ${c.config} | ${codes.join("; ") || "nothing"} |`);
+    }
+  }
+  console.log("\nWhat the tool reported, in how many rounds:\n");
+  console.log("| Version | Configuration | Failures |");
+  console.log("| --- | --- | --- |");
+  for (const row of reported) console.log(row);
+  console.log();
+}
+
 for (const file of files) {
   const r = JSON.parse(readFileSync(file, "utf8"));
+  if (r.kind === "tool-run") {
+    printToolRun(r);
+    continue;
+  }
   const { protocol: p, env } = r;
   const commit = env.commit ? ` ${env.commit.slice(0, 7)}${env.dirty ? " (uncommitted changes)" : ""}` : "";
 

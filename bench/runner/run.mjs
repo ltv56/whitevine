@@ -13,16 +13,16 @@
 // Exit 0 when the run completed (read the table for what it found), 2 when the
 // harness itself failed. A round where the attack had no effect is a harness
 // failure, never a pass.
-import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { environment } from "./lib/environment.mjs";
 import { nodeSender } from "./lib/node-sender.mjs";
 import { bind } from "./lib/sql.mjs";
 import { stack } from "./lib/stack.mjs";
 import { percent, wilson } from "./lib/stats.mjs";
+import { warmUp as warmUpApp } from "./lib/warmup.mjs";
 
 process.on("uncaughtException", (err) => {
   console.error(err);
@@ -84,19 +84,8 @@ const tally = (counts) =>
     .map(([label, n]) => `${label}x${n}`)
     .join(" ");
 
-// A cold app serves the first concurrent requests one after another (the worker
-// pool has not grown yet), which hides races. Hit a cheap page with parallel
-// requests until the pool has grown, before any concurrent round is counted.
-async function warmUp(concurrency) {
-  const until = Date.now() + warmupSeconds * 1000;
-  while (Date.now() < until) {
-    await Promise.all(
-      Array.from({ length: concurrency * 4 }, () =>
-        fetch(env.base + spec.stack.healthPath, { redirect: "manual" }).then((r) => r.arrayBuffer()),
-      ),
-    );
-  }
-}
+const warmUp = (concurrency) =>
+  warmUpApp({ base: env.base, healthPath: spec.stack.healthPath, concurrency, seconds: warmupSeconds });
 
 async function runMode(sender, { sequential, concurrency, rounds }) {
   const started = Date.now();
@@ -179,29 +168,11 @@ async function runMode(sender, { sequential, concurrency, rounds }) {
   };
 }
 
-const sh = (cmd, args) => {
-  try {
-    return execFileSync(cmd, args, { encoding: "utf8", cwd: import.meta.dirname }).trim();
-  } catch {
-    return null;
-  }
-};
-
 const result = {
   schema: 2,
   case: { id: spec.id, title: spec.title, app: spec.app, advisory: spec.advisory },
   protocol: { sequentialRounds, concurrency: concurrencies, rounds, warmupSeconds, allowedSuccesses: spec.allowedSuccesses },
-  env: {
-    date: new Date().toISOString(),
-    node: process.version,
-    platform: `${os.type()} ${os.release()} ${os.arch()}`,
-    cpus: os.cpus().length,
-    memoryGB: Math.round(os.totalmem() / 2 ** 30),
-    docker: sh("docker", ["version", "--format", "{{.Server.Version}}"]),
-    commit: sh("git", ["rev-parse", "HEAD"]),
-    // changes to the measured code only; result files written by earlier runs don't count
-    dirty: Boolean(sh("git", ["status", "--porcelain", "--", "..", ":(exclude)../results"])),
-  },
+  env: environment(),
   versions: [],
 };
 
