@@ -192,14 +192,14 @@ per-case mount.
 
 ## Cases
 
-| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 | CVE-2026-34368 |
-| --- | --- | --- | --- | --- | --- |
-| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT | AVideo |
-| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) | [GHSA-h54m-c522-h6qr](https://github.com/advisories/GHSA-h54m-c522-h6qr) |
-| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock | `YPTWallet::transferBalance()` reads the sender's balance, checks it and updates both wallets with no transaction or lock |
-| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) | one wallet balance is transferred several times, crediting the receiver more than the sender held |
-| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 | `6e8a673` / `34132ad` |
-| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` | `bench/avideo/cases/cve-2026-34368` |
+| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 | CVE-2026-34368 | CVE-2026-77633 |
+| --- | --- | --- | --- | --- | --- | --- |
+| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT | AVideo | Cloudreve |
+| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) | [GHSA-h54m-c522-h6qr](https://github.com/advisories/GHSA-h54m-c522-h6qr) | [GHSA-xj3h-wwxq-gfcj](https://github.com/advisories/GHSA-xj3h-wwxq-gfcj) |
+| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock | `YPTWallet::transferBalance()` reads the sender's balance, checks it and updates both wallets with no transaction or lock | `PrepareUpload` reads the account's storage once, checks it against the group quota, and only charges it later, outside that check |
+| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) | one wallet balance is transferred several times, crediting the receiver more than the sender held | an account reserves more upload sessions than its storage quota allows |
+| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 | `6e8a673` / `34132ad` | v4.17.0 / v4.18.0 |
+| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` | `bench/avideo/cases/cve-2026-34368` | `bench/cloudreve/cases/cve-2026-77633` |
 
 ### CVE-2026-55219: credit double-spend
 
@@ -307,6 +307,38 @@ SELECT users_id, balance FROM wallet WHERE users_id = {receiverId} AND balance >
   creation `die()`), and `plugin/YPTWallet/install/install.sql`, inserts the
   minimum site rows and activates `YPTWallet`, with DDOS throttling disabled.
 
+### CVE-2026-77633: storage quota TOCTOU bypass
+
+Seeds an account in the default `User` group (quota set to 1,000,000) per
+round, logs in, then calls `PUT /api/v4/file/upload` N times at once, each
+declaring a distinct file and a size of 600,000 (two already exceed the
+quota). The actual bytes are never uploaded: the bug is in session creation,
+before any chunk is sent. The endpoint returns 200 for both success and
+refusal, with the outcome in JSON `code` (0 for success), so `succeeded`
+checks `code === 0`.
+
+```sql
+SELECT id, storage FROM users WHERE id = {attackerId} AND storage > {maxStorage}
+```
+
+- Cloudreve is Go, not PHP; it has a release tag right at the fix (`4.18.0`),
+  so `compose.yml` pulls the official `cloudreve/cloudreve` image by tag
+  instead of building from source. No Redis container: unset
+  `CR_CONF_Redis.Server` falls back to an embedded KV store.
+- The seed is plain SQL run against the `db` service (no PHP/Node/Python in
+  the app image to run a seed script in): it mutates group 2's `max_storage`
+  and inserts a fresh user, matching the password scheme
+  (`salt:SHA2(password+salt,256)`) and the default migration's groups
+  (`inventory/migration.go` seeds group IDs 1/2/3 on first boot; a storage
+  policy already exists from that same migration).
+- First attempt returned `attackerId`/`maxStorage`/`size` as JSON strings,
+  not numbers (`JSON_OBJECT()` on a plain `@variable` quotes it); `bind()`
+  rejects non-numbers, so the seed casts each with `CAST(... AS UNSIGNED)`.
+  Caught by a curl spike before writing the full case.
+- `4.18.0` adds `Tx.ReserveStorage`, an atomic `UPDATE ... WHERE storage <=
+  maxTotal - size` as the transaction's first write, so the account's own row
+  serializes concurrent reservations instead of a stale read-then-check.
+
 ## Results: plain concurrent requests
 
 Sender `node`. Generated with `report.mjs` from `bench/results/2026-12-04/`.
@@ -386,6 +418,24 @@ from a starting balance of 10. Of the two rounds that held, round 16 had only
 one accepted transfer, while in round 35 all five requests returned
 `error: false` but concurrent updates to the receiver's row overwrote each other
 and left its balance at 10 (a lost update on the receiver side).
+
+### cloudreve-cve-2026-77633: Storage quota TOCTOU bypass
+
+Cloudreve, GHSA-xj3h-wwxq-gfcj. Sender: node fetch. 2026-12-08, commit 735767c (uncommitted changes: this case). 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-08/cve-2026-77633.json`.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.17.0 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.17.0 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 2.1 s |
+| 4.17.0 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 1.8 s |
+| 4.18.0 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.18.0 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 4.18.0 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+The widest window of the six cases built so far: broken 100% at both concurrency 2 and 5
+on the vulnerable version, with every patched round holding at exactly one
+accepted upload session (storage never exceeded the quota by a partial
+reservation).
 
 ## Results: Race The Web
 
@@ -555,16 +605,17 @@ What the tool reported, in how many rounds:
 
 ## Reading the results
 
-- On all five cases the vulnerable version breaks the invariant in 90% to 100%
+- On all six cases the vulnerable version breaks the invariant in 90% to 100%
   of rounds under concurrency, the sequential control and the patched version
-  never do (the interval for 0/50 is 0% to 7%), and one request failed in 3,600
+  never do (the interval for 0/50 is 0% to 7%), and one request failed in 4,320
   (Snipe-IT, see its table). The difference between versions is the race, not a
   broken harness.
-- Both Snipe-IT and AVideo are wide-window cases: Snipe-IT broke 50/50 at both
-  concurrencies (and all 5 requests got through in the first smoke run,
-  `checkout_counter` 5), and AVideo broke 50/50 at concurrency 2 and 48/50 at
-  concurrency 5 (20/20 in the c5 probe). Neither counts as a narrow-window case
-  (<20% at c5). Race The Web and Schemathesis have not run on them yet.
+- Snipe-IT, AVideo and Cloudreve are wide-window cases: Snipe-IT and Cloudreve
+  broke 50/50 at both concurrencies (and Snipe-IT's first smoke run let all 5
+  requests through, `checkout_counter` 5), and AVideo broke 50/50 at
+  concurrency 2 and 48/50 at concurrency 5 (20/20 in the c5 probe). None counts
+  as a narrow-window case (<20% at c5). Race The Web and Schemathesis have not
+  run on them yet.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
   one update) and the lowest rate, 90% and 92% against 100%. The intervals
   (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
@@ -662,4 +713,6 @@ without someone writing the rule.
 - `bench/snipe-it`: `compose.yml` (app, MariaDB), `cases/cve-2026-86744`
 - `bench/avideo`: `compose.yml` (app, MariaDB), `Dockerfile`, `bootstrap.php`,
   `entrypoint.sh`, `bench-health.php`, `cases/cve-2026-34368`
+- `bench/cloudreve`: `compose.yml` (official image by tag, MariaDB),
+  `cases/cve-2026-77633` (seed is plain SQL, no app-side script)
 - `bench/results`: result files, one folder per day
