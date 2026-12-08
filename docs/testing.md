@@ -763,6 +763,8 @@ Pterodactyl panel, GHSA-jw2v-cq5x-q68g. Tool: Schemathesis 4.35.0. 2026-12-06, c
 | v1.12.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 19/20 | 183 | 1 | 13/20 | 0/0 |
 | v1.12.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 200 | 1 | 20/20 | 0/0 |
 
+Rounds where the tool reported errors of its own (not findings): v1.11.11 (vulnerable) parallel 1/20.
+
 What the tool reported, in how many rounds:
 
 | Version | Configuration | Failures |
@@ -862,6 +864,8 @@ Cloudreve, GHSA-xj3h-wwxq-gfcj. Tool: Schemathesis 4.35.0. 2026-12-08, commit 78
 | 4.17.0 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 412 | 2 | 20/20 | 0/0 |
 | 4.18.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 361 | 3 | 20/20 | 0/0 |
 | 4.18.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 412 | 3 | 20/20 | 0/0 |
+
+Rounds where the tool reported errors of its own (not findings): 4.17.0 (vulnerable) stateful 1/20; 4.17.0 (vulnerable) parallel 1/20; 4.18.0 (patched) stateful 1/20; 4.18.0 (patched) parallel 1/20.
 
 What the tool reported, in how many rounds:
 
