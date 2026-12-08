@@ -19,8 +19,7 @@ services:
       db:
         condition: service_healthy
     volumes:
-      - ./seed.php:/bench/seed.php:ro
-      - ./seed-downgrade.php:/bench/seed-downgrade.php:ro
+      - ./cases:/bench/cases:ro
     ports:
       - "127.0.0.1:${APP_PORT:-8089}:80"
     environment:
