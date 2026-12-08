@@ -192,14 +192,14 @@ per-case mount.
 
 ## Cases
 
-| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 | CVE-2026-34368 | CVE-2026-77633 |
-| --- | --- | --- | --- | --- | --- | --- |
-| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT | AVideo | Cloudreve |
-| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) | [GHSA-h54m-c522-h6qr](https://github.com/advisories/GHSA-h54m-c522-h6qr) | [GHSA-xj3h-wwxq-gfcj](https://github.com/advisories/GHSA-xj3h-wwxq-gfcj) |
-| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock | `YPTWallet::transferBalance()` reads the sender's balance, checks it and updates both wallets with no transaction or lock | `PrepareUpload` reads the account's storage once, checks it against the group quota, and only charges it later, outside that check |
-| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) | one wallet balance is transferred several times, crediting the receiver more than the sender held | an account reserves more upload sessions than its storage quota allows |
-| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 | `6e8a673` / `34132ad` | v4.17.0 / v4.18.0 |
-| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` | `bench/avideo/cases/cve-2026-34368` | `bench/cloudreve/cases/cve-2026-77633` |
+| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 | CVE-2026-34368 | CVE-2026-77633 | CVE-2026-48505 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT | AVideo | Cloudreve | Filament |
+| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) | [GHSA-h54m-c522-h6qr](https://github.com/advisories/GHSA-h54m-c522-h6qr) | [GHSA-xj3h-wwxq-gfcj](https://github.com/advisories/GHSA-xj3h-wwxq-gfcj) | [GHSA-mc5j-f6wx-h9qh](https://github.com/advisories/GHSA-mc5j-f6wx-h9qh) |
+| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock | `YPTWallet::transferBalance()` reads the sender's balance, checks it and updates both wallets with no transaction or lock | `PrepareUpload` reads the account's storage once, checks it against the group quota, and only charges it later, outside that check | `AppAuthentication::verifyRecoveryCode()` reads the user's recovery codes, checks the submitted one, and saves the remaining list back, with no lock or transaction |
+| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) | one wallet balance is transferred several times, crediting the receiver more than the sender held | an account reserves more upload sessions than its storage quota allows | one MFA recovery code logs in more than once |
+| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 | `6e8a673` / `34132ad` | v4.17.0 / v4.18.0 | 4.11.4 / 4.11.5 |
+| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` | `bench/avideo/cases/cve-2026-34368` | `bench/cloudreve/cases/cve-2026-77633` | `bench/filament/cases/cve-2026-48505` |
 
 ### CVE-2026-55219: credit double-spend
 
@@ -325,6 +325,53 @@ SELECT id, storage FROM users WHERE id = {attackerId} AND storage > {maxStorage}
   so `compose.yml` pulls the official `cloudreve/cloudreve` image by tag
   instead of building from source. No Redis container: unset
   `CR_CONF_Redis.Server` falls back to an embedded KV store.
+
+### CVE-2026-48505: MFA recovery code reuse
+
+Seeds a user with app-based MFA enabled and exactly one recovery code per
+round, then drives Filament's login as two Livewire calls over the wire
+protocol: `data.email`/`data.password`, then (once the response marks the
+user as mid-MFA-challenge) `data.multiFactor.app.recoveryCode` N times at
+once with that one code. `succeeded` reads the resulting snapshot's
+`memo.errors` for a clean pass.
+
+```sql
+SELECT user_id, COUNT(*) AS c FROM sessions
+WHERE user_id = {attackerId}
+GROUP BY user_id
+HAVING COUNT(*) > 1
+```
+
+- Filament is a Composer package, not a standalone product: `Dockerfile`
+  builds a minimal Laravel 12 host app from source
+  (`composer create-project laravel/laravel` + `composer require
+  filament/filament:<version>` + `php artisan filament:install --panels`),
+  with a custom `User` model/migration enabling a single recoverable
+  `AppAuthentication` provider.
+- `php artisan serve` only passes a fixed allowlist of environment variables
+  to its worker process (not `DB_*`), so it silently used Laravel 12's
+  SQLite default regardless of the container's real database. `entrypoint.sh`
+  runs the built-in server directly (`php -S`, inheriting the full
+  environment) with `PHP_CLI_SERVER_WORKERS` set, since the single-threaded
+  default would otherwise serialize "concurrent" requests.
+- `seed.php` does the login's first step itself, as a loopback HTTP call
+  inside the container: Filament's login action carries its own Livewire
+  rate limiter (5 calls/minute, keyed by source IP, shared across every
+  user), separate from the CVE's own per-user one. A loopback call lands in
+  a different IP bucket than the runner's concurrent calls, so the race gets
+  the limiter's full budget instead of splitting it with the first step.
+  `Cache::flush()` at the start of each seed also clears both buckets, so
+  attempts from earlier rounds in the same minute don't carry over.
+- `attack.mjs` accepts `419` and `500` as expected statuses alongside `200`:
+  a losing concurrent submission can land on a session the winner just
+  regenerated (`419`), and the patch throws rather than returning a
+  validation error when a request wins the lock after the one recovery code
+  is already gone from the list (`500`). Both are real, deterministic
+  effects of the race and the fix, not harness flakiness.
+- The `sessions` table (`SESSION_DRIVER: database`) stands in for "how many
+  times did this code let a full login complete": a successful login
+  regenerates the session, which the database driver saves as a new row, so
+  counting rows by `user_id` counts completed logins.
 - The seed is plain SQL run against the `db` service (no PHP/Node/Python in
   the app image to run a seed script in): it mutates group 2's `max_storage`
   and inserts a fresh user, matching the password scheme
@@ -436,6 +483,24 @@ The widest window of the six cases built so far: broken 100% at both concurrency
 on the vulnerable version, with every patched round holding at exactly one
 accepted upload session (storage never exceeded the quota by a partial
 reservation).
+
+### filament-cve-2026-48505: MFA recovery code reuse
+
+Filament, GHSA-mc5j-f6wx-h9qh. Sender: node fetch. 2026-12-08, commit 656ff34 (uncommitted changes: this case). 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-09/cve-2026-48505.json`.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.11.4 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.11.4 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 2.2 s |
+| 4.11.4 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 2.4 s |
+| 4.11.5 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.11.5 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 4.11.5 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Another wide-window case: broken 100% at both concurrency 2 and 5 on the
+vulnerable version (every round's two or five submissions all succeeded,
+each creating its own session row), 0% on the patched version (one session
+per round; the rest landed on `419` or `500`, both expected).
 
 ## Results: Race The Web
 
@@ -605,17 +670,17 @@ What the tool reported, in how many rounds:
 
 ## Reading the results
 
-- On all six cases the vulnerable version breaks the invariant in 90% to 100%
+- On all seven cases the vulnerable version breaks the invariant in 90% to 100%
   of rounds under concurrency, the sequential control and the patched version
   never do (the interval for 0/50 is 0% to 7%), and one request failed in 4,320
   (Snipe-IT, see its table). The difference between versions is the race, not a
   broken harness.
-- Snipe-IT, AVideo and Cloudreve are wide-window cases: Snipe-IT and Cloudreve
-  broke 50/50 at both concurrencies (and Snipe-IT's first smoke run let all 5
-  requests through, `checkout_counter` 5), and AVideo broke 50/50 at
-  concurrency 2 and 48/50 at concurrency 5 (20/20 in the c5 probe). None counts
-  as a narrow-window case (<20% at c5). Race The Web and Schemathesis have not
-  run on them yet.
+- Snipe-IT, AVideo, Cloudreve and Filament are wide-window cases: Snipe-IT,
+  Cloudreve and Filament broke 50/50 at both concurrencies (and Snipe-IT's
+  first smoke run let all 5 requests through, `checkout_counter` 5), and
+  AVideo broke 50/50 at concurrency 2 and 48/50 at concurrency 5 (20/20 in the
+  c5 probe). None counts as a narrow-window case (<20% at c5). Race The Web and
+  Schemathesis have not run on them yet.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
   one update) and the lowest rate, 90% and 92% against 100%. The intervals
   (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
@@ -715,4 +780,7 @@ without someone writing the rule.
   `entrypoint.sh`, `bench-health.php`, `cases/cve-2026-34368`
 - `bench/cloudreve`: `compose.yml` (official image by tag, MariaDB),
   `cases/cve-2026-77633` (seed is plain SQL, no app-side script)
+- `bench/filament`: `compose.yml` (app built from source, MariaDB),
+  `Dockerfile`, `app/` (`AdminPanelProvider.php`, `User.php`, the MFA-columns
+  migration), `entrypoint.sh`, `cases/cve-2026-48505`
 - `bench/results`: result files, one folder per day
