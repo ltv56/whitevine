@@ -68,7 +68,7 @@ async function race({ count, targets }) {
   await post("/set/config", { count, verbose: false, requests: targets });
   const groups = (await post("/start")) ?? [];
   const responses = groups.flatMap((g) =>
-    Array.from({ length: g.Count }, () => ({ status: g.Response.StatusCode, body: g.Response.Body })),
+    Array.from({ length: g.Count }, () => ({ status: g.Response.StatusCode, length: g.Response.Length, body: g.Response.Body })),
   );
   return { responses, unique: groups.length, missing: count * targets.length - responses.length };
 }
