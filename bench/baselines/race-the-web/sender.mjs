@@ -80,8 +80,31 @@ export async function raceTheWebSender() {
   let exited = false;
   child.on("exit", () => (exited = true));
 
+  // A child left running keeps serving the last race (test credentials included) on
+  // its unauthenticated port and blocks the next run, so it goes down with this
+  // process: on a failed start, on exit, and on Ctrl+C.
+  const kill = () => {
+    if (!exited) child.kill();
+  };
+  const onSignal = (signal) => {
+    kill();
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.on("exit", kill);
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  const stop = () => {
+    kill();
+    process.off("exit", kill);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
+
   for (let i = 0; !(await listening()); i++) {
-    if (exited || i > 50) throw new Error("Race The Web did not start its API");
+    if (exited || i > 50) {
+      stop();
+      throw new Error("Race The Web did not start its API");
+    }
     await new Promise((r) => setTimeout(r, 200));
   }
 
@@ -101,7 +124,7 @@ export async function raceTheWebSender() {
     },
 
     close() {
-      child.kill();
+      stop();
     },
   };
 }

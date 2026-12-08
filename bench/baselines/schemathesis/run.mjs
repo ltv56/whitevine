@@ -257,10 +257,13 @@ const save = () => {
   writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
 };
 
+// down -v only a stack this run brought up
+let started = false;
 try {
   for (const label of labels) {
     const version = spec.versions[label];
     console.log(`\n=== ${spec.id} ${label} ${version} (schemathesis ${result.tool.version})`);
+    started = true;
     await env.up(version, spec.stack.healthPath);
     const entry = { label, version, configs: [] };
     result.versions.push(entry);
@@ -273,7 +276,7 @@ try {
   }
   result.complete = true;
 } finally {
-  env.down();
+  if (started) env.down();
   rmSync(work, { recursive: true, force: true });
 }
 

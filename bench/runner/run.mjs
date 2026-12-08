@@ -177,6 +177,9 @@ const result = {
 };
 
 let sender;
+// down -v only a stack this run brought up: if the sender failed to start, the stack
+// may belong to another run
+let started = false;
 try {
   sender =
     opt.sender === "race-the-web"
@@ -187,6 +190,7 @@ try {
   for (const label of labels) {
     const version = spec.versions[label];
     console.log(`\n=== ${spec.id} ${label} ${version} (sender: ${sender.name})`);
+    started = true;
     await env.up(version, spec.stack.healthPath);
     const modes = [];
     console.log(` sequential control, ${sequentialRounds} rounds`);
@@ -200,7 +204,7 @@ try {
   }
 } finally {
   await sender?.close();
-  if (!opt.keep) env.down();
+  if (started && !opt.keep) env.down();
 }
 
 const pad = (s, n) => String(s).padEnd(n);
