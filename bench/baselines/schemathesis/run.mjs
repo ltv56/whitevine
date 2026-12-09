@@ -22,6 +22,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { environment } from "../../runner/lib/environment.mjs";
+import { lock } from "../../runner/lib/lock.mjs";
 import { bind } from "../../runner/lib/sql.mjs";
 import { stack } from "../../runner/lib/stack.mjs";
 import { percent, wilson } from "../../runner/lib/stats.mjs";
@@ -48,6 +49,8 @@ const { values: opt, positionals } = parseArgs({
   },
 });
 if (positionals.length !== 1) throw new Error("usage: node run.mjs <case dir> [options]");
+// A failed run must not leave an older file at --out that reads as its result.
+if (opt.out) rmSync(opt.out, { force: true });
 
 const rounds = Number(opt.rounds);
 const workers = Number(opt.workers);
@@ -57,6 +60,7 @@ const warmupSeconds = Number(opt["warmup-seconds"]);
 if (![rounds, workers, maxExamples, width].every((n) => Number.isInteger(n) && n >= 1)) {
   throw new Error("rounds, workers, max-examples and width must be positive integers");
 }
+if (!Number.isFinite(warmupSeconds) || warmupSeconds < 0) throw new Error("warmup-seconds must be a number, 0 or more");
 
 const CONFIGS = {
   stateful: ["--phases", "stateful"],
@@ -79,6 +83,7 @@ const env = stack({
   portEnv: spec.stack.portEnv,
   port: Number(process.env[spec.stack.portEnv] ?? spec.stack.port),
 });
+const unlockStack = lock(`stack-${path.basename(path.resolve(caseDir, spec.stack.dir))}`);
 const image = ensureInstalled();
 const toolUrl = env.base.replace("127.0.0.1", "host.docker.internal");
 // one folder per run, so two runs at once don't overwrite each other's description
@@ -154,11 +159,18 @@ async function runConfig(config) {
     const { requests } = await prepareRound({ base: env.base, seed, concurrency: width });
     const { openapi, headers, target } = described.build({ seed, requests });
     writeFileSync(path.join(work, "openapi.json"), JSON.stringify(openapi, null, 2));
+    // The round's credentials go in a config file in the work folder rather than on the
+    // docker command line, where any local process can read them. Schemathesis expands
+    // ${NAME} in config values, so a literal "${" is written as "$${".
+    const toml = Object.entries(headers)
+      .map(([name, value]) => `${JSON.stringify(name)} = ${JSON.stringify(value.replaceAll("${", "$${"))}`)
+      .join("\n");
+    writeFileSync(path.join(work, "schemathesis.toml"), `[headers]\n${toml}\n`);
 
     const args = [
       "run", "--rm", "-v", `${work}:/work`, image,
+      "--config-file", "/work/schemathesis.toml",
       "run", "/work/openapi.json", "--url", toolUrl,
-      ...Object.entries(headers).flatMap(([name, value]) => ["-H", `${name}: ${value}`]),
       ...CONFIGS[config],
       "--max-examples", String(maxExamples), "--seed", String(round),
       "--request-timeout", "10", "--no-color",
@@ -257,10 +269,13 @@ const save = () => {
   writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
 };
 
+// down -v only a stack this run brought up
+let started = false;
 try {
   for (const label of labels) {
     const version = spec.versions[label];
     console.log(`\n=== ${spec.id} ${label} ${version} (schemathesis ${result.tool.version})`);
+    started = true;
     await env.up(version, spec.stack.healthPath);
     const entry = { label, version, configs: [] };
     result.versions.push(entry);
@@ -273,8 +288,9 @@ try {
   }
   result.complete = true;
 } finally {
-  env.down();
+  if (started) env.down();
   rmSync(work, { recursive: true, force: true });
+  unlockStack();
 }
 
 const pad = (s, n) => String(s).padEnd(n);

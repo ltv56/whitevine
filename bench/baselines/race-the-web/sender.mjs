@@ -12,13 +12,17 @@
 // - it splits headers at ":" and cookies at "=" and silently keeps only the middle
 //   piece, so values containing those characters are refused here instead
 import { spawn } from "node:child_process";
+import { lock } from "../../runner/lib/lock.mjs";
 import { countUnique } from "../../runner/lib/node-sender.mjs";
 import { ensureInstalled } from "./install.mjs";
 
 const API = "http://127.0.0.1:8000";
+// /start returns when every request of the race has an answer or failed; a target
+// that never answers would otherwise hold the run forever.
+const API_TIMEOUT_MS = 120_000;
 
 const listening = () =>
-  fetch(`${API}/get/config`).then(
+  fetch(`${API}/get/config`, { signal: AbortSignal.timeout(2000) }).then(
     () => true,
     () => false,
   );
@@ -28,6 +32,7 @@ async function post(route, body) {
     method: "POST",
     headers: body === undefined ? {} : { "content-type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`Race The Web ${route} -> HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
   return res.json();
@@ -63,21 +68,50 @@ async function race({ count, targets }) {
   await post("/set/config", { count, verbose: false, requests: targets });
   const groups = (await post("/start")) ?? [];
   const responses = groups.flatMap((g) =>
-    Array.from({ length: g.Count }, () => ({ status: g.Response.StatusCode, body: g.Response.Body })),
+    Array.from({ length: g.Count }, () => ({ status: g.Response.StatusCode, length: g.Response.Length, body: g.Response.Body })),
   );
   return { responses, unique: groups.length, missing: count * targets.length - responses.length };
 }
 
 export async function raceTheWebSender() {
-  if (await listening()) throw new Error(`something already listens on ${API}, the fixed address of Race The Web's API`);
+  // the lock closes the gap between "nothing listens" and the spawn, when two runs start together
+  const unlockApi = lock("race-the-web-api");
+  if (await listening()) {
+    unlockApi();
+    throw new Error(`something already listens on ${API}, the fixed address of Race The Web's API`);
+  }
 
   const exe = await ensureInstalled();
   const child = spawn(exe, [], { stdio: "ignore", windowsHide: true });
   let exited = false;
   child.on("exit", () => (exited = true));
 
+  // A child left running keeps serving the last race (test credentials included) on
+  // its unauthenticated port and blocks the next run, so it goes down with this
+  // process: on a failed start, on exit, and on Ctrl+C.
+  const kill = () => {
+    if (!exited) child.kill();
+  };
+  const onSignal = (signal) => {
+    kill();
+    process.exit(signal === "SIGINT" ? 130 : 143);
+  };
+  process.on("exit", kill);
+  process.once("SIGINT", onSignal);
+  process.once("SIGTERM", onSignal);
+  const stop = () => {
+    kill();
+    unlockApi();
+    process.off("exit", kill);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  };
+
   for (let i = 0; !(await listening()); i++) {
-    if (exited || i > 50) throw new Error("Race The Web did not start its API");
+    if (exited || i > 50) {
+      stop();
+      throw new Error("Race The Web did not start its API");
+    }
     await new Promise((r) => setTimeout(r, 200));
   }
 
@@ -97,7 +131,7 @@ export async function raceTheWebSender() {
     },
 
     close() {
-      child.kill();
+      stop();
     },
   };
 }

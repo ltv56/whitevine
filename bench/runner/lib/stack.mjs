@@ -38,7 +38,7 @@ export function stack({ dir, versionEnv, portEnv, port }) {
       const deadline = Date.now() + timeoutSeconds * 1000;
       while (Date.now() < deadline) {
         try {
-          const res = await fetch(`http://localhost:${port}${healthPath}`, { redirect: "manual" });
+          const res = await fetch(`http://localhost:${port}${healthPath}`, { redirect: "manual", signal: AbortSignal.timeout(5000) });
           if (res.status === 200) return;
         } catch {
           // not listening yet
