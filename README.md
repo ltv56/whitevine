@@ -1,16 +1,41 @@
 # Whitevine
 
-Open-source tool to catch business-logic race conditions in CI: double charges,
-reused vouchers, overselling.
+**Declare your app's rules. Whitevine plays several users trying to break them, then shows you the evidence.**
 
-It fires concurrent requests at your backend, widens the race window with a
-delay-injecting database proxy, checks invariants written in SQL, and reports
-the query interleaving that broke them.
+Say a customer paid 100.00. Two refunds of 75.00 each look fine alone, but together they pay out 150.00. Whitevine
+sends them one by one and at the same time, tries them as another user too, and reads back what the app saved:
 
-**Status:** early. No usable code yet. The first milestone is a benchmark that
-shows existing tools miss real bugs.
+```text
+FAIL          The refund limit holds when requests arrive together  (refund-limit-concurrent)
+              round 1, 5 times 7500 at once: paid 10000, refunded 37500
+```
 
-Only for systems you own: every run needs direct database access.
+Every rule gets its own result: `PASS`, `FAIL`, or `INCONCLUSIVE` when there is not enough evidence to call it a pass.
+
+## Try it
+
+Needs Node.js 26. Nothing to install.
+
+```sh
+node examples/refund/app.mjs
+```
+
+In a second terminal:
+
+```sh
+node src/cli.mjs examples/refund/rules.mjs --base http://127.0.0.1:4100
+```
+
+The rules are in [examples/refund/rules.mjs](examples/refund/rules.mjs).
+
+## Status
+
+An early experiment, tried on one small sample app. In the [first trial](docs/rule-check.md) it caught all ten broken
+versions of that app, and so did integration tests written by a coding agent that was told the rules.
+
+It only runs against an app on your own machine, with test data, and it never needs your database.
+
+[bench/](bench/) holds earlier work: real race condition CVEs reproduced in Docker.
 
 ## License
 
