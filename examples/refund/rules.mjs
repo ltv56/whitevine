@@ -48,7 +48,8 @@ export const rules = [
   {
     id: "refund-limit",
     title: "Refunds never add up to more than was paid",
-    tries: [[7_500, 7_500], [5_000, 5_000, 1], [PAID + 1]],
+    tries: [[7_500, 7_500], [5_000, 5_000, 1]],
+    refused: [PAID + 1],
     ...withinPayment,
   },
   {

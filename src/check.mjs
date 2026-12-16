@@ -31,6 +31,7 @@ export async function check(spec, { base }) {
     let result;
     try {
       if (signInError) throw signInError;
+      checkShape(rule);
       result = await checkFor(rule)(spec, rule, users);
     } catch (err) {
       result = inconclusive(err.message);
@@ -45,10 +46,21 @@ function checkFor(rule) {
   return rule.concurrent ? checkTogether : checkOneByOne;
 }
 
+// A typo in the rules file must not turn into a rule that sends nothing and passes.
+function checkShape(rule) {
+  if (rule.concurrent) {
+    const { times, rounds } = rule.concurrent;
+    if (!Number.isInteger(times) || times < 2) throw new Error("concurrent.times has to be 2 or more");
+    if (!Number.isInteger(rounds) || rounds < 1) throw new Error("concurrent.rounds has to be 1 or more");
+  } else if (!rule.ownerOnly) {
+    if (!rule.tries?.length || rule.tries.some((inputs) => !inputs.length)) throw new Error("tries has to list some inputs");
+  }
+}
+
 const outcome = (res) => res.error ?? `HTTP ${res.status}`;
 
-// No answer, a crash or a rate limit says nothing about the rule.
-const unclear = (res) => Boolean(res.error) || res.status >= 500 || res.status === 429;
+// No answer, a crash, a rate limit or a lost login says nothing about the rule.
+const unclear = (res) => Boolean(res.error) || res.status >= 500 || res.status === 429 || res.status === 401;
 
 function holds(rule, state) {
   const answer = rule.holds(state);
@@ -56,71 +68,94 @@ function holds(rule, state) {
   return answer;
 }
 
-async function settled(spec, owner, resource) {
+// A broken explain() may cost us the wording, never the result.
+function explain(rule, state) {
+  try {
+    return rule.explain(state);
+  } catch {
+    return JSON.stringify(state);
+  }
+}
+
+// Reads until nothing changes any more. `quiet` is false when that never happened.
+async function settled(spec, user, resource) {
   const started = performance.now();
-  let state = await spec.read(owner, resource);
+  let state = await spec.read(user, resource);
   let since = performance.now();
   while (performance.now() - since < QUIET_MS) {
-    if (performance.now() - started > GIVE_UP_MS) throw new Error(`the state was still changing after ${GIVE_UP_MS} ms`);
+    if (performance.now() - started > GIVE_UP_MS) return { state, quiet: false };
     await sleep(50);
-    const next = await spec.read(owner, resource);
+    const next = await spec.read(user, resource);
     if (!isDeepStrictEqual(state, next)) {
       state = next;
       since = performance.now();
     }
   }
-  return state;
+  return { state, quiet: true };
 }
 
+const RESTLESS = `the state was still changing after ${GIVE_UP_MS} ms`;
+
 // A fresh resource that the rule holds for, before anything is sent.
-async function start(spec, rule, owner) {
-  const resource = await spec.setup(owner);
-  const before = await spec.read(owner, resource);
-  if (rule.holds && !holds(rule, before)) throw new Error(`already broken before any request: ${rule.explain(before)}`);
+async function start(spec, rule, user) {
+  const resource = await spec.setup(user);
+  const { state: before, quiet } = await settled(spec, user, resource);
+  if (!quiet) throw new Error(`before any request, ${RESTLESS}`);
+  if (rule.holds && !holds(rule, before)) throw new Error(`already broken before any request: ${explain(rule, before)}`);
   return { resource, before };
 }
 
+// Says why a user's own request did nothing, or undefined when it worked.
+async function ownRequestProblem(spec, rule, user, i) {
+  const { resource, before } = await start(spec, rule, user);
+  const res = await rule.action(user, resource, rule.ownerOnly(resource)[i]);
+  const { state } = await settled(spec, user, resource);
+  if (isDeepStrictEqual(before, state)) return `saved nothing (${outcome(res)})`;
+}
+
 // Another user tries what only the owner may do. What the app saved decides, not
-// what it answered. The owner sends the same first, to show the request is valid.
+// what it answered. Both users first do it on something of their own: that shows
+// the request is valid and the other user is really signed in.
 async function checkOwnerOnly(spec, rule, { owner, other }) {
   const count = rule.ownerOnly(await spec.setup(owner)).length;
+  if (count === 0) return inconclusive("ownerOnly lists no requests");
+  const strangerProblem = await ownRequestProblem(spec, rule, other, 0);
+  let doubt = strangerProblem && `the app ${strangerProblem} when the other user acted on their own`;
   for (let i = 0; i < count; i++) {
-    const own = await start(spec, rule, owner);
-    const ownRes = await rule.action(owner, own.resource, rule.ownerOnly(own.resource)[i]);
-    if (isDeepStrictEqual(own.before, await settled(spec, owner, own.resource))) {
-      return inconclusive(`the app saved nothing when the owner sent the request (${outcome(ownRes)})`);
-    }
+    const ownerProblem = await ownRequestProblem(spec, rule, owner, i);
+    if (ownerProblem) doubt ??= `the app ${ownerProblem} when the owner sent the request`;
 
     const { resource, before } = await start(spec, rule, owner);
     const input = rule.ownerOnly(resource)[i];
     const res = await rule.action(other, resource, input);
-    const after = await settled(spec, owner, resource);
-    if (!isDeepStrictEqual(before, after)) {
-      return fail(`another user sent ${JSON.stringify(input)}, got ${outcome(res)}: ${rule.explain(after)}`);
+    const { state: after, quiet } = await settled(spec, owner, resource);
+    if (!quiet) doubt ??= RESTLESS;
+    else if (!isDeepStrictEqual(before, after)) {
+      return fail(`another user sent ${JSON.stringify(input)}, got ${outcome(res)}: ${explain(rule, after)}`);
     }
-    if (unclear(res) || res.status < 400) {
-      return inconclusive(`another user changed nothing, but got ${outcome(res)} instead of a refusal`);
-    }
+    if (unclear(res) || res.status < 400) doubt ??= `another user got ${outcome(res)} instead of a refusal`;
   }
+  if (doubt) return inconclusive(`no violation, but ${doubt}`);
   return pass(`another user changed nothing in ${count} tries`);
 }
 
-// Sends each list of inputs one after another.
+// Sends each list of inputs one after another. `refused` marks inputs that a correct
+// app turns down; every other try has to save something to count.
 async function checkOneByOne(spec, rule, { owner }) {
-  let saved = false;
   let doubt;
-  for (const inputs of rule.tries) {
+  for (const inputs of [...rule.tries, ...(rule.refused ?? []).map((input) => [input])]) {
     const { resource, before } = await start(spec, rule, owner);
     const responses = [];
     for (const input of inputs) responses.push(await rule.action(owner, resource, input));
-    const state = await settled(spec, owner, resource);
-    if (!holds(rule, state)) return fail(`after ${inputs.join(", ")} one by one: ${rule.explain(state)}`);
-    saved ||= !isDeepStrictEqual(before, state);
-    doubt ??= responses.find(unclear);
+    const { state, quiet } = await settled(spec, owner, resource);
+    if (!holds(rule, state)) return fail(`after ${inputs.join(", ")} one by one: ${explain(rule, state)}`);
+    const bad = responses.find(unclear);
+    if (bad) doubt ??= `a request got ${outcome(bad)}`;
+    if (!quiet) doubt ??= RESTLESS;
+    if (rule.tries.includes(inputs) && isDeepStrictEqual(before, state)) doubt ??= `the app saved nothing for ${inputs.join(", ")}`;
   }
-  if (doubt) return inconclusive(`no violation, but a request got ${outcome(doubt)}`);
-  if (!saved) return inconclusive("the app saved nothing in any try");
-  return pass(`no violation in ${rule.tries.length} tries`);
+  if (doubt) return inconclusive(`no violation, but ${doubt}`);
+  return pass(`no violation in ${rule.tries.length + (rule.refused?.length ?? 0)} tries`);
 }
 
 // Overlap is measured on our side. It shows the requests were open at the same
@@ -134,14 +169,17 @@ async function checkTogether(spec, rule, { owner }) {
   let doubt;
   for (let round = 1; round <= rounds; round++) {
     const { resource, before } = await start(spec, rule, owner);
+    // opens the connections, so the requests don't each wait for a new one
+    await Promise.all(Array.from({ length: times }, () => spec.read(owner, resource)));
     const responses = await Promise.all(Array.from({ length: times }, () => rule.action(owner, resource, input)));
-    const state = await settled(spec, owner, resource);
-    if (!holds(rule, state)) return fail(`round ${round}, ${times} times ${input} at once: ${rule.explain(state)}`);
+    const { state, quiet } = await settled(spec, owner, resource);
+    if (!holds(rule, state)) return fail(`round ${round}, ${times} times ${input} at once: ${explain(rule, state)}`);
     const bad = responses.find(unclear);
-    if (bad) doubt ??= `a request got ${outcome(bad)}`;
-    if (isDeepStrictEqual(before, state)) doubt ??= "the app saved nothing";
-    if (!overlapped(responses)) doubt ??= "the requests did not overlap";
-    if (doubt) return inconclusive(`no violation, but in round ${round} ${doubt}`);
+    if (bad) doubt ??= `in round ${round} a request got ${outcome(bad)}`;
+    if (!quiet) doubt ??= `in round ${round} ${RESTLESS}`;
+    if (isDeepStrictEqual(before, state)) doubt ??= `in round ${round} the app saved nothing`;
+    if (!overlapped(responses)) doubt ??= `in round ${round} the requests did not overlap`;
   }
+  if (doubt) return inconclusive(`no violation, but ${doubt}`);
   return pass(`no violation in ${rounds} rounds of ${times} requests at once`);
 }

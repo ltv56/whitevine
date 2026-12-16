@@ -31,7 +31,7 @@ for (const [fault, id] of Object.entries(expected)) {
 test("an order that never stops changing is inconclusive", async () => {
   const timers = [];
   const refund = async ({ order, body }) => {
-    if (order.refunds.length) return [409, {}];
+    if (order.refunds.length || body.amount > order.paid) return [409, {}];
     order.refunds.push({ id: 1, amount: body.amount });
     timers.push(setInterval(() => (order.touched = (order.touched ?? 0) + 1), 20));
     return [201, {}];
