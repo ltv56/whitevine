@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "date": "2026-12-16",
+  "node": "v26.12.1",
+  "repeat": 5,
+  "tools": {
+    "whitevine": {
+      "faults": 10,
+      "missed": [],
+      "codes": {
+        "F1": 1,
+        "F2": 1,
+        "F3": 1,
+        "F4": 1,
+        "F5": 1,
+        "F6": 1,
+        "F7": 1,
+        "F8": 1,
+        "F9": 1,
+        "F10": 1
+      },
+      "falseAlarms": 0,
+      "secondsPerRun": 6.8
+    },
+    "integrationTest": {
+      "faults": 10,
+      "missed": [],
+      "codes": {
+        "F1": 1,
+        "F2": 1,
+        "F3": 1,
+        "F4": 1,
+        "F5": 1,
+        "F6": 1,
+        "F7": 1,
+        "F8": 1,
+        "F9": 1,
+        "F10": 1
+      },
+      "falseAlarms": 0,
+      "secondsPerRun": 6.1
+    }
+  },
+  "brokenSetups": {
+    "loginFails": 2,
+    "appDown": 2,
+    "orderNotCreated": 2,
+    "everythingRefused": 2,
+    "noOverlap": 2
+  },
+  "linesToWrite": {
+    "whitevine": 60,
+    "integrationTest": 292
+  }
+}
