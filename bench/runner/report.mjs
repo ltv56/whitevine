@@ -46,6 +46,12 @@ function printToolRun(r) {
       reported.push(`| ${v.version} (${v.label}) | ${c.config} | ${codes.join("; ") || "nothing"} |`);
     }
   }
+  // the tool's own errors (requests it could not complete) are not findings, but a
+  // round with them tested less than the others, so they are listed, never dropped
+  const errored = r.versions.flatMap((v) =>
+    v.configs.filter((c) => c.toolErrorRounds > 0).map((c) => `${v.version} (${v.label}) ${c.config} ${c.toolErrorRounds}/${c.rounds}`),
+  );
+  if (errored.length) console.log(`\nRounds where the tool reported errors of its own (not findings): ${errored.join("; ")}.`);
   console.log("\nWhat the tool reported, in how many rounds:\n");
   console.log("| Version | Configuration | Failures |");
   console.log("| --- | --- | --- |");

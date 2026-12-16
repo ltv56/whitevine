@@ -11,6 +11,7 @@ export function session(base) {
     const res = await fetch(url, {
       ...init,
       redirect: "manual",
+      signal: AbortSignal.timeout(30_000),
       headers: { ...init.headers, cookie: cookieHeader() },
     });
     for (const c of res.headers.getSetCookie()) {

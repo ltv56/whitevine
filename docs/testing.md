@@ -196,8 +196,9 @@ A case is a folder under `bench/<app>/cases/`, next to the app's `compose.yml`:
 - `allowedSuccesses` in `case.json`: how many `succeeded` responses a correct
   app may return in one round (1 in every case here).
 
-`compose.yml` mounts `./cases` into the app container, so seeds need no
-per-case mount.
+Where the seed runs inside the app container, `compose.yml` mounts `./cases`
+there, so seeds need no per-case mount. Cloudreve's seed is plain SQL and needs
+none.
 
 ## Cases
 
@@ -231,8 +232,14 @@ days left of a 30 day cycle, so one downgrade refunds (20 - 5) * 15 / 30 = 7.5.
 Calls `doUpgrade` on the upgrade page N times at once, with `upgrade` set to the
 cheaper product. In a violated round the credit is 15.00 (two refunds).
 
+The invariant sums the user's credit rows: Paymenter looks up the credit row and
+creates it if there is none, so two refunds racing on a fresh user can land in
+two rows of 7.5 each. The guard also checks that at least one refund arrived, so
+a round where none was paid fails instead of passing as safe.
+
 ```sql
-SELECT user_id, amount FROM credits WHERE user_id = {userId} AND amount > {refund}
+SELECT user_id, SUM(amount) AS credit FROM credits WHERE user_id = {userId}
+GROUP BY user_id HAVING SUM(amount) > {refund}
 ```
 
 ### CVE-2025-69198: server allocation limit
@@ -397,7 +404,7 @@ HAVING COUNT(*) > 1
 
 ## Results: plain concurrent requests
 
-Sender `node`. Generated with `report.mjs` from `bench/results/2026-12-04/`.
+Sender `node`. Generated with `report.mjs` from `bench/results/2026-12-04/`, except the downgrade case, rerun on 2026-12-09 (see its section).
 
 ### pterodactyl-cve-2025-69198: Server allocation limit
 
@@ -427,16 +434,18 @@ Paymenter, GHSA-pgcq-8grm-5rx9. 2026-12-04, commit df8bc2b. 5 sequential rounds,
 
 ### paymenter-cve-2026-71537: Downgrade refund
 
-Paymenter, GHSA-5gmm-hjfj-8ff7. 2026-12-04, commit df8bc2b. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+Paymenter, GHSA-5gmm-hjfj-8ff7. Sender: node fetch. 2026-12-08, commit ee1b6f0. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-09/cve-2026-71537.json`.
 
 | Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
 | --- | --- | --- | --- | --- | --- | --- |
 | v1.5.6 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
-| v1.5.6 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 2.1 s |
-| v1.5.6 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 2.6 s |
+| v1.5.6 (vulnerable) | concurrency 2 | 48/50 | 96% | 87%-99% | 0 | 2.8 s |
+| v1.5.6 (vulnerable) | concurrency 5 | 49/50 | 98% | 90%-100% | 0 | 2.7 s |
 | v1.5.7 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
 | v1.5.7 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
 | v1.5.7 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Rerun after the invariant began summing the user's credit rows and the guard began requiring a refund (commit ee1b6f0). The first run, `bench/results/2026-12-04/cve-2026-71537.json`, checked each credit row on its own; it broke 50/50 at both concurrencies, patched 0/50. The 3 held rounds here look like the sequential control (identical 200 redirects, one credit row), so they are run-to-run variation, not the new check: a sum can only add broken rounds.
 
 ### snipe-it-cve-2026-86744: Asset checkout double-count
 
@@ -591,13 +600,13 @@ Response-only detectors, scored against the invariant:
 
 ### paymenter-cve-2026-71537: Downgrade refund
 
-Paymenter, GHSA-5gmm-hjfj-8ff7. Sender: Race The Web 2.0.1. 2026-12-05, commit d01a5af. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+Paymenter, GHSA-5gmm-hjfj-8ff7. Sender: Race The Web 2.0.1. 2026-12-08, commit ee1b6f0. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-09/race-the-web/cve-2026-71537.json`.
 
 | Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
 | --- | --- | --- | --- | --- | --- | --- |
 | v1.5.6 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
-| v1.5.6 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 2.2 s |
-| v1.5.6 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 2.0 s |
+| v1.5.6 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 2.3 s |
+| v1.5.6 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 2.5 s |
 | v1.5.7 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
 | v1.5.7 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
 | v1.5.7 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
@@ -618,6 +627,8 @@ Response-only detectors, scored against the invariant:
 | v1.5.7 (patched) | concurrency 2 | more successes than allowed | - | 0/50 (0%-7%) |
 | v1.5.7 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
 | v1.5.7 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
+
+Rerun after the invariant began summing the user's credit rows and the guard began requiring a refund (commit ee1b6f0). The first run, `bench/results/2026-12-05/race-the-web/cve-2026-71537.json`, checked each credit row on its own; every count is the same as here.
 
 ### snipe-it-cve-2026-86744: Asset checkout double-count
 
@@ -763,6 +774,8 @@ Pterodactyl panel, GHSA-jw2v-cq5x-q68g. Tool: Schemathesis 4.35.0. 2026-12-06, c
 | v1.12.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 19/20 | 183 | 1 | 13/20 | 0/0 |
 | v1.12.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 200 | 1 | 20/20 | 0/0 |
 
+Rounds where the tool reported errors of its own (not findings): v1.11.11 (vulnerable) parallel 1/20.
+
 What the tool reported, in how many rounds:
 
 | Version | Configuration | Failures |
@@ -794,7 +807,7 @@ What the tool reported, in how many rounds:
 
 ### paymenter-cve-2026-71537: Downgrade refund
 
-Paymenter, GHSA-5gmm-hjfj-8ff7. Tool: Schemathesis 4.35.0. 2026-12-06, commit 4fd3c79. 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+Paymenter, GHSA-5gmm-hjfj-8ff7. Tool: Schemathesis 4.35.0. 2026-12-08, commit ee1b6f0. 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-09/schemathesis/cve-2026-71537.json`.
 
 | Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -811,6 +824,8 @@ What the tool reported, in how many rounds:
 | v1.5.6 (vulnerable) | parallel | ST201 Schema-violating request accepted (20/20) |
 | v1.5.7 (patched) | stateful | ST201 Schema-violating request accepted (20/20) |
 | v1.5.7 (patched) | parallel | ST201 Schema-violating request accepted (20/20) |
+
+Rerun after the invariant began summing the user's credit rows and the guard began requiring a refund (commit ee1b6f0). The first run, `bench/results/2026-12-06/schemathesis/cve-2026-71537.json`, checked each credit row on its own; every count is the same as here.
 
 ### snipe-it-cve-2026-86744: Asset checkout double-count
 
@@ -863,6 +878,8 @@ Cloudreve, GHSA-xj3h-wwxq-gfcj. Tool: Schemathesis 4.35.0. 2026-12-08, commit 78
 | 4.18.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 361 | 3 | 20/20 | 0/0 |
 | 4.18.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 412 | 3 | 20/20 | 0/0 |
 
+Rounds where the tool reported errors of its own (not findings): 4.17.0 (vulnerable) stateful 1/20; 4.17.0 (vulnerable) parallel 1/20; 4.18.0 (patched) stateful 1/20; 4.18.0 (patched) parallel 1/20.
+
 What the tool reported, in how many rounds:
 
 | Version | Configuration | Failures |
@@ -906,9 +923,9 @@ What the tool reported, in how many rounds:
   c5 probe). None counts as a narrow-window case (<20% at c5). Both baselines ran on them
   too, see below.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
-  one update) and the lowest rate, 90% and 92% against 100%. The intervals
-  (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
-  some rounds here, and nothing more.
+  one update) and the lowest rates, 90% and 92%; the other six cases broke in
+  96% to 100% of rounds. The intervals overlap (79% to 96% against 87% to
+  100%), so a narrower window costs a few rounds here, and nothing more.
 - Rates depend on the machine and on how warm the app is. Pterodactyl runs
   without a warm-up gave 43/50 and 47/50 at concurrency 2, and lost their first
   rounds to a cold start. Compare numbers only between runs of the same
@@ -922,7 +939,8 @@ so this is not a same-run comparison):
 - **It triggers all three races.** At concurrency 5 it breaks the invariant in
   47/50, 50/50 and 50/50 rounds (Pterodactyl, credit, downgrade); the patched
   versions stay at 0/50 and no request failed. At concurrency 2 it matches the
-  plain sender on Pterodactyl (45/50 against 45/50) and on the downgrade (50/50),
+  plain sender on Pterodactyl (45/50 against 45/50) and on the downgrade (50/50;
+  the plain rerun got 48/50),
   but gets 25/50 (95% CI 37% to 63%) on the credit case, where the plain sender
   got 50/50. Its requests each go out on their own connection and nothing
   releases them together; whether that, or the credit case sending its two
@@ -1014,6 +1032,10 @@ Schemathesis on the other four cases (16 configurations):
   AVideo, ST401 ("API accepts requests without authentication") and ST201 on
   Cloudreve. That is 553 flagged rounds of 560 over the seven cases. The ST401
   finding on Cloudreve was not investigated.
+- **The "rounds with effect" of AVideo are not proven.** The runner read an
+  untouched balance, `0.0000000000`, as an effect, and the result file doesn't
+  keep the balance. The check is fixed, but these 80 rounds were not rerun. The
+  main runner's AVideo rounds are not affected: each had an accepted transfer.
 - On Cloudreve, one request per cell got no response and the tool counted one
   error in that round (a different round in each cell; not investigated).
 
