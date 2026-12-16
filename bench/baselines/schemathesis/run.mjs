@@ -22,7 +22,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { environment } from "../../runner/lib/environment.mjs";
-import { lock } from "../../runner/lib/lock.mjs";
+import { lock, stackLock } from "../../runner/lib/lock.mjs";
 import { bind } from "../../runner/lib/sql.mjs";
 import { stack } from "../../runner/lib/stack.mjs";
 import { percent, wilson } from "../../runner/lib/stats.mjs";
@@ -49,8 +49,6 @@ const { values: opt, positionals } = parseArgs({
   },
 });
 if (positionals.length !== 1) throw new Error("usage: node run.mjs <case dir> [options]");
-// A failed run must not leave an older file at --out that reads as its result.
-if (opt.out) rmSync(opt.out, { force: true });
 
 const rounds = Number(opt.rounds);
 const workers = Number(opt.workers);
@@ -83,7 +81,9 @@ const env = stack({
   portEnv: spec.stack.portEnv,
   port: Number(process.env[spec.stack.portEnv] ?? spec.stack.port),
 });
-const unlockStack = lock(`stack-${path.basename(path.resolve(caseDir, spec.stack.dir))}`);
+const unlockStack = await lock(stackLock(path.resolve(caseDir, spec.stack.dir)));
+// A failed run must not leave an older file at --out that reads as its result.
+if (opt.out) rmSync(opt.out, { force: true });
 const image = ensureInstalled();
 const toolUrl = env.base.replace("127.0.0.1", "host.docker.internal");
 // one folder per run, so two runs at once don't overwrite each other's description
@@ -196,8 +196,7 @@ async function runConfig(config) {
     const flagged = report.failures.length > 0;
     const toolErrors = report.errors.length;
 
-    const effectValue = query(spec.guard, seed);
-    const effect = effectValue !== "" && effectValue !== "0";
+    const effect = Number(query(spec.guard, seed)) !== 0;
     const rows = query(spec.invariant, seed);
     const violated = rows !== "";
 
@@ -271,6 +270,15 @@ const save = () => {
 
 // down -v only a stack this run brought up
 let started = false;
+const cleanUp = () => {
+  if (started) env.down();
+  started = false;
+  rmSync(work, { recursive: true, force: true });
+};
+// Ctrl+C and a crash skip "finally"; the work folder holds test credentials
+process.on("exit", cleanUp);
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
 try {
   for (const label of labels) {
     const version = spec.versions[label];
@@ -287,10 +295,10 @@ try {
     }
   }
   result.complete = true;
+  save();
 } finally {
-  if (started) env.down();
-  rmSync(work, { recursive: true, force: true });
-  unlockStack();
+  cleanUp();
+  await unlockStack();
 }
 
 const pad = (s, n) => String(s).padEnd(n);
@@ -303,5 +311,4 @@ for (const v of result.versions) {
   }
 }
 
-save();
 if (opt.out) console.log(`\nwrote ${opt.out}`);

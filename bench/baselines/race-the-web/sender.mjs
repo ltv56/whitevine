@@ -12,6 +12,7 @@
 // - it splits headers at ":" and cookies at "=" and silently keeps only the middle
 //   piece, so values containing those characters are refused here instead
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { lock } from "../../runner/lib/lock.mjs";
 import { countUnique } from "../../runner/lib/node-sender.mjs";
 import { ensureInstalled } from "./install.mjs";
@@ -75,9 +76,9 @@ async function race({ count, targets }) {
 
 export async function raceTheWebSender() {
   // the lock closes the gap between "nothing listens" and the spawn, when two runs start together
-  const unlockApi = lock("race-the-web-api");
+  const unlockApi = await lock("race-the-web-api");
   if (await listening()) {
-    unlockApi();
+    await unlockApi();
     throw new Error(`something already listens on ${API}, the fixed address of Race The Web's API`);
   }
 
@@ -99,9 +100,12 @@ export async function raceTheWebSender() {
   process.on("exit", kill);
   process.once("SIGINT", onSignal);
   process.once("SIGTERM", onSignal);
-  const stop = () => {
+  // the port is free only once the child is gone, so the lock waits for that
+  const stop = async () => {
+    const gone = exited ? undefined : once(child, "exit");
     kill();
-    unlockApi();
+    await gone;
+    await unlockApi();
     process.off("exit", kill);
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
@@ -109,7 +113,7 @@ export async function raceTheWebSender() {
 
   for (let i = 0; !(await listening()); i++) {
     if (exited || i > 50) {
-      stop();
+      await stop();
       throw new Error("Race The Web did not start its API");
     }
     await new Promise((r) => setTimeout(r, 200));
@@ -130,8 +134,6 @@ export async function raceTheWebSender() {
       return { responses, unique: countUnique(responses), missing };
     },
 
-    close() {
-      stop();
-    },
+    close: stop,
   };
 }

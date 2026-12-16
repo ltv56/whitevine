@@ -1,53 +1,29 @@
 // One run at a time per shared resource (a case's compose project, Race The Web's
 // fixed API port): a second run would tear down, or send its races through, the first
-// one's. The lock is a file holding the owner's pid; a lock whose owner is gone (a run
-// killed by Ctrl+C or low memory) is taken over.
-import { closeSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
-import os from "node:os";
+// one's. The lock is a listening port picked from the name. The system frees it when
+// the process ends, however it ends, so there is never a stale lock to clean up.
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import net from "node:net";
 import path from "node:path";
 
-const alive = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM";
-  }
-};
+// Below the ranges Windows, macOS and Linux normally hand out for outgoing connections.
+const FIRST_PORT = 22_000;
+const portOf = (name) => FIRST_PORT + (createHash("sha256").update(name).digest().readUInt32BE() % 1000);
 
-export function lock(name) {
-  const file = path.join(os.tmpdir(), `whitevine-${name.replace(/[^\w.-]+/g, "_")}.lock`);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const fd = openSync(file, "wx");
-      writeSync(fd, String(process.pid));
-      closeSync(fd);
-    } catch (err) {
-      if (err.code !== "EEXIST") throw err;
-      let owner;
-      try {
-        owner = Number(readFileSync(file, "utf8"));
-      } catch {
-        continue; // released in between
-      }
-      if (!owner || alive(owner)) {
-        throw new Error(`another run (pid ${owner || "?"}) holds ${name}; run one case at a time (lock file ${file})`);
-      }
-      rmSync(file, { force: true });
-      continue;
-    }
-    const release = () => {
-      try {
-        if (readFileSync(file, "utf8") === String(process.pid)) rmSync(file);
-      } catch {
-        // already gone
-      }
-    };
-    process.on("exit", release);
-    return () => {
-      process.off("exit", release);
-      release();
-    };
+// Compose goes by its project name, which COMPOSE_PROJECT_NAME overrides.
+export const stackLock = (dir) => `stack-${process.env.COMPOSE_PROJECT_NAME || path.basename(dir)}`;
+
+export async function lock(name) {
+  const server = net.createServer((socket) => socket.destroy());
+  const port = portOf(name);
+  server.listen({ port, host: "127.0.0.1", exclusive: true });
+  try {
+    await once(server, "listening");
+  } catch (err) {
+    if (err.code !== "EADDRINUSE") throw err;
+    throw new Error(`another run holds ${name}; run one case at a time (lock port 127.0.0.1:${port})`);
   }
-  throw new Error(`could not take the lock for ${name}`);
+  server.unref();
+  return () => new Promise((resolve) => server.close(resolve));
 }

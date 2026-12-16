@@ -18,7 +18,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { environment } from "./lib/environment.mjs";
-import { lock } from "./lib/lock.mjs";
+import { lock, stackLock } from "./lib/lock.mjs";
 import { nodeSender } from "./lib/node-sender.mjs";
 import { bind } from "./lib/sql.mjs";
 import { stack } from "./lib/stack.mjs";
@@ -45,8 +45,6 @@ const { values: opt, positionals } = parseArgs({
   },
 });
 if (positionals.length !== 1) throw new Error("usage: node run.mjs <case dir> [options]");
-// A failed run must not leave an older file at --out that reads as its result.
-if (opt.out) rmSync(opt.out, { force: true });
 
 const rounds = Number(opt.rounds);
 const sequentialRounds = Number(opt["sequential-rounds"]);
@@ -78,7 +76,9 @@ const env = stack({
   portEnv: spec.stack.portEnv,
   port: Number(process.env[spec.stack.portEnv] ?? spec.stack.port),
 });
-const unlockStack = lock(`stack-${path.basename(path.resolve(caseDir, spec.stack.dir))}`);
+const unlockStack = await lock(stackLock(path.resolve(caseDir, spec.stack.dir)));
+// A failed run must not leave an older file at --out that reads as its result.
+if (opt.out) rmSync(opt.out, { force: true });
 
 const query = (sql, seed) => env.exec(spec.sql.service, [...spec.sql.command, bind(sql, seed)]).trim();
 const lastLine = (text) => text.trim().split("\n").at(-1);
@@ -131,7 +131,7 @@ async function runMode(sender, { sequential, concurrency, rounds }) {
 
     // an attack with no effect means the harness is broken, not that the app is safe
     const effect = query(spec.guard, seed);
-    if (effect === "" || effect === "0") {
+    if (Number(effect) === 0) {
       throw new Error(`round ${round}: the attack had no effect (guard returned "${effect}"); outcomes ${tally(outcomes)} ${errors.join("; ")}`);
     }
 
@@ -184,6 +184,14 @@ let sender;
 // down -v only a stack this run brought up: if the sender failed to start, the stack
 // may belong to another run
 let started = false;
+const cleanUp = () => {
+  if (started && !opt.keep) env.down();
+  started = false;
+};
+// Ctrl+C and a crash skip "finally", so the stack also goes down on exit
+process.on("exit", cleanUp);
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
 try {
   sender =
     opt.sender === "race-the-web"
@@ -206,10 +214,14 @@ try {
     }
     result.versions.push({ label, version, modes });
   }
+  if (opt.out) {
+    mkdirSync(path.dirname(path.resolve(opt.out)), { recursive: true });
+    writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
+  }
 } finally {
   await sender?.close();
-  if (started && !opt.keep) env.down();
-  unlockStack();
+  cleanUp();
+  await unlockStack();
 }
 
 const pad = (s, n) => String(s).padEnd(n);
@@ -226,8 +238,4 @@ for (const v of result.versions) {
 const patched = result.versions.find((v) => v.label === "patched");
 if (patched?.modes.some((m) => m.broken > 0)) console.log("\nWARNING: the patched version broke the invariant (false positive or incomplete fix)");
 
-if (opt.out) {
-  mkdirSync(path.dirname(path.resolve(opt.out)), { recursive: true });
-  writeFileSync(opt.out, JSON.stringify(result, null, 2) + "\n");
-  console.log(`\nwrote ${opt.out}`);
-}
+if (opt.out) console.log(`\nwrote ${opt.out}`);
