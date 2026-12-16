@@ -46,7 +46,7 @@ All three tested ownership and simultaneous refunds unasked. The bar was not met
 
 ## After the trials
 
-A code review then found ways for the checker to report a wrong result, such as a pass when the second user was never
+Two code reviews then found ways for the checker to report a wrong result, such as a pass when the second user was never
 signed in, or when a rule sent no requests. These are fixed, with a test for each. The fixed version was scored again: 0
 of 10 broken apps missed, 0 false alarms in 20 runs, and all five broken setups inconclusive. It now takes 14.8 seconds
 per run. The tables above show the version that was tried.
@@ -59,6 +59,8 @@ per run. The tables above show the version that was tried.
   them, but it may have helped.
 - The line and time counts had no bar set beforehand. The integration tests cover more cases than the rules file.
 - A save that comes more than 500 ms after the last change is missed. Overlap is measured on the sending side only.
+- A server that handles requests one at a time never shows a race, and the checker can't see that from outside.
+- Login cookies are not kept. The app has to accept a session in a request header.
 
 Numbers: [eval/results/](../eval/results/). Run the first trial again with
 `node eval/compare.mjs eval/integration.test.mjs --out <file>` (about 12 minutes).
