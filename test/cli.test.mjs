@@ -39,7 +39,12 @@ test("exit 1 on a violation, and the JSON says the same as the text", async () =
     const report = JSON.parse(text);
     assert.equal(report.status, "FAIL");
     assert.deepEqual(report.rules.map((rule) => rule.status), ["PASS", "PASS", "FAIL"]);
-    for (const rule of report.rules) assert.ok(stdout.includes(rule.reason));
+    const lines = stdout.split(/\r?\n/);
+    for (const rule of report.rules) {
+      const i = lines.findIndex((line) => line.endsWith(`(${rule.id})`));
+      assert.ok(lines[i].startsWith(`${rule.status} `), lines[i]);
+      assert.equal(lines[i + 1].trim(), rule.reason);
+    }
     assert.doesNotMatch(text + stdout, /Bearer|alice-demo/);
   } finally {
     await rm(dir, { recursive: true });
@@ -61,7 +66,7 @@ test("a failure outranks an inconclusive rule", async () => {
 });
 
 test("refuses to send anything to another machine", async () => {
-  const { code, stderr } = await run("examples/refund/rules.mjs", "--base", "http://example.com");
+  const { code, stderr } = await run("examples/refund/rules.mjs", "--base", "http://whitevine.invalid");
   assert.equal(code, 2);
   assert.match(stderr, /only runs against this machine/);
 });

@@ -33,7 +33,7 @@ export function addRefund(order, amount) {
 export async function refund({ order, userId, body }) {
   const { amount } = body;
   if (order.owner !== userId) return [403, { error: "not your order" }];
-  if (!Number.isInteger(amount) || amount <= 0) return [400, { error: "bad amount" }];
+  if (!Number.isSafeInteger(amount) || amount <= 0) return [400, { error: "bad amount" }];
   if (refunded(order) + amount > order.paid) return [409, { error: "more than was paid" }];
   // recorded before the gateway call, so a second request already sees it
   const entry = addRefund(order, amount);
@@ -72,7 +72,7 @@ export async function startApp({ port = 0, refund: handleRefund = refund } = {})
     if (!userId) return [401, { error: "log in first" }];
 
     if (req.method === "POST" && path === "/orders") {
-      if (!Number.isInteger(body.paid) || body.paid <= 0) return [400, { error: "bad amount" }];
+      if (!Number.isSafeInteger(body.paid) || body.paid <= 0) return [400, { error: "bad amount" }];
       const order = { id: orders.size + 1, owner: userId, paid: body.paid, refunds: [] };
       orders.set(order.id, order);
       return [201, order];

@@ -10,7 +10,7 @@ export const users = {
 
 export async function login(http, account) {
   const { body } = await http.expect(200, "POST", "/login", account);
-  return { headers: { authorization: `Bearer ${body.token}` } };
+  return { id: body.userId, headers: { authorization: `Bearer ${body.token}` } };
 }
 
 // A fresh order for every try, so nothing is left over from the last one.
@@ -21,7 +21,7 @@ export async function setup(owner) {
 
 export async function read(owner, order) {
   const { body } = await owner.expect(200, "GET", `/orders/${order.id}`);
-  if (![body.paid, ...body.refunds.map((refund) => refund.amount)].every(Number.isInteger)) {
+  if (![body.paid, ...body.refunds.map((refund) => refund.amount)].every(Number.isSafeInteger)) {
     throw new Error("an amount is missing from the order");
   }
   return body;

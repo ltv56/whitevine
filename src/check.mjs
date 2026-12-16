@@ -16,8 +16,21 @@ const pass = (reason) => ({ status: "PASS", reason });
 const fail = (reason) => ({ status: "FAIL", reason });
 const inconclusive = (reason) => ({ status: "INCONCLUSIVE", reason });
 
-export async function check(spec, { base }) {
-  const signIn = async (account) => client(base, await spec.login(client(base), account));
+const LOCAL = ["127.0.0.1", "localhost", "[::1]"];
+
+// The checks try to break the app's rules, so never aim them at a live one.
+function localBase(text) {
+  const url = new URL(text);
+  if (!LOCAL.includes(url.hostname)) throw new Error(`whitevine only runs against this machine, not ${url.hostname}`);
+  return url.origin + url.pathname.replace(/\/+$/, "");
+}
+
+export async function check(spec, options) {
+  const base = localBase(options.base);
+  const signIn = async (account) => {
+    const session = await spec.login(client(base), account);
+    return { ...client(base, session), id: session.id };
+  };
   let users;
   let signInError;
   try {
@@ -48,6 +61,9 @@ function checkFor(rule) {
 
 // A typo in the rules file must not turn into a rule that sends nothing and passes.
 function checkShape(rule) {
+  const kinds = ["ownerOnly", "concurrent", "tries"].filter((kind) => rule[kind]);
+  if (kinds.length > 1) throw new Error(`split this into one rule each for ${kinds.join(" and ")}`);
+  if (rule.refused && !rule.tries) throw new Error("refused only works together with tries");
   if (rule.concurrent) {
     const { times, rounds } = rule.concurrent;
     if (!Number.isInteger(times) || times < 2) throw new Error("concurrent.times has to be 2 or more");
@@ -60,7 +76,7 @@ function checkShape(rule) {
 const outcome = (res) => res.error ?? `HTTP ${res.status}`;
 
 // No answer, a crash, a rate limit or a lost login says nothing about the rule.
-const unclear = (res) => Boolean(res.error) || res.status >= 500 || res.status === 429 || res.status === 401;
+const unclear = (res) => Boolean(res.error) || res.status >= 500 || [401, 408, 429].includes(res.status);
 
 function holds(rule, state) {
   const answer = rule.holds(state);
@@ -117,6 +133,8 @@ async function ownRequestProblem(spec, rule, user, i) {
 // what it answered. Both users first do it on something of their own: that shows
 // the request is valid and the other user is really signed in.
 async function checkOwnerOnly(spec, rule, { owner, other }) {
+  if (owner.id === undefined || other.id === undefined) return inconclusive("login() has to return each user's id");
+  if (owner.id === other.id) return inconclusive(`both users signed in as ${owner.id}`);
   const count = rule.ownerOnly(await spec.setup(owner)).length;
   if (count === 0) return inconclusive("ownerOnly lists no requests");
   const strangerProblem = await ownRequestProblem(spec, rule, other, 0);
@@ -128,9 +146,8 @@ async function checkOwnerOnly(spec, rule, { owner, other }) {
     const { resource, before } = await start(spec, rule, owner);
     const input = rule.ownerOnly(resource)[i];
     const res = await rule.action(other, resource, input);
-    const { state: after, quiet } = await settled(spec, owner, resource);
-    if (!quiet) doubt ??= RESTLESS;
-    else if (!isDeepStrictEqual(before, after)) {
+    const { state: after } = await settled(spec, owner, resource);
+    if (!isDeepStrictEqual(before, after)) {
       return fail(`another user sent ${JSON.stringify(input)}, got ${outcome(res)}: ${explain(rule, after)}`);
     }
     if (unclear(res) || res.status < 400) doubt ??= `another user got ${outcome(res)} instead of a refusal`;
@@ -139,8 +156,8 @@ async function checkOwnerOnly(spec, rule, { owner, other }) {
   return pass(`another user changed nothing in ${count} tries`);
 }
 
-// Sends each list of inputs one after another. `refused` marks inputs that a correct
-// app turns down; every other try has to save something to count.
+// Sends each list of inputs one after another. Every try has to save something to
+// count, and an input listed in `refused` must not.
 async function checkOneByOne(spec, rule, { owner }) {
   let doubt;
   for (const inputs of [...rule.tries, ...(rule.refused ?? []).map((input) => [input])]) {
@@ -149,10 +166,13 @@ async function checkOneByOne(spec, rule, { owner }) {
     for (const input of inputs) responses.push(await rule.action(owner, resource, input));
     const { state, quiet } = await settled(spec, owner, resource);
     if (!holds(rule, state)) return fail(`after ${inputs.join(", ")} one by one: ${explain(rule, state)}`);
+    const saved = !isDeepStrictEqual(before, state);
+    const shouldSave = rule.tries.includes(inputs);
+    if (saved && !shouldSave) return fail(`${inputs[0]} should be refused, but the app saved something: ${explain(rule, state)}`);
     const bad = responses.find(unclear);
     if (bad) doubt ??= `a request got ${outcome(bad)}`;
     if (!quiet) doubt ??= RESTLESS;
-    if (rule.tries.includes(inputs) && isDeepStrictEqual(before, state)) doubt ??= `the app saved nothing for ${inputs.join(", ")}`;
+    if (!saved && shouldSave) doubt ??= `the app saved nothing for ${inputs.join(", ")}`;
   }
   if (doubt) return inconclusive(`no violation, but ${doubt}`);
   return pass(`no violation in ${rule.tries.length + (rule.refused?.length ?? 0)} tries`);
