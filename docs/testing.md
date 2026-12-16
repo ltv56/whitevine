@@ -196,8 +196,9 @@ A case is a folder under `bench/<app>/cases/`, next to the app's `compose.yml`:
 - `allowedSuccesses` in `case.json`: how many `succeeded` responses a correct
   app may return in one round (1 in every case here).
 
-`compose.yml` mounts `./cases` into the app container, so seeds need no
-per-case mount.
+Where the seed runs inside the app container, `compose.yml` mounts `./cases`
+there, so seeds need no per-case mount. Cloudreve's seed is plain SQL and needs
+none.
 
 ## Cases
 
@@ -1031,6 +1032,10 @@ Schemathesis on the other four cases (16 configurations):
   AVideo, ST401 ("API accepts requests without authentication") and ST201 on
   Cloudreve. That is 553 flagged rounds of 560 over the seven cases. The ST401
   finding on Cloudreve was not investigated.
+- **The "rounds with effect" of AVideo are not proven.** The runner read an
+  untouched balance, `0.0000000000`, as an effect, and the result file doesn't
+  keep the balance. The check is fixed, but these 80 rounds were not rerun. The
+  main runner's AVideo rounds are not affected: each had an accepted transfer.
 - On Cloudreve, one request per cell got no response and the tool counted one
   error in that round (a different round in each cell; not investigated).
 
