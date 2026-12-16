@@ -19,6 +19,34 @@ function withLock(order, job) {
 }
 
 export const faults = {
+  // never asks whose order it is
+  async F1({ order, body }) {
+    if (!validAmount(body.amount)) return refused.amount;
+    if (refunded(order) + body.amount > order.paid) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    await gateway();
+    return [201, entry];
+  },
+
+  // says no to a stranger, after the refund was saved
+  async F2({ order, userId, body }) {
+    if (!validAmount(body.amount)) return refused.amount;
+    if (refunded(order) + body.amount > order.paid) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    await gateway();
+    return order.owner === userId ? [201, entry] : refused.owner;
+  },
+
+  // believes the userId in the request over the session
+  async F3({ order, userId, body }) {
+    if (order.owner !== (body.userId ?? userId)) return refused.owner;
+    if (!validAmount(body.amount)) return refused.amount;
+    if (refunded(order) + body.amount > order.paid) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    await gateway();
+    return [201, entry];
+  },
+
   // never looks at the limit
   async F4({ order, userId, body }) {
     if (order.owner !== userId) return refused.owner;

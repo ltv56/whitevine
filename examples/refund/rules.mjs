@@ -5,6 +5,7 @@ const total = (order) => order.refunds.reduce((sum, refund) => sum + refund.amou
 
 export const users = {
   owner: { user: "alice", password: "alice-demo" },
+  other: { user: "bob", password: "bob-demo" },
 };
 
 export async function login(http, account) {
@@ -26,15 +27,24 @@ export async function read(owner, order) {
   return body;
 }
 
-const refund = (user, order, amount) => user.send("POST", `/orders/${order.id}/refunds`, { amount });
+const post = (user, order, body) => user.send("POST", `/orders/${order.id}/refunds`, body);
+const explain = (order) => `paid ${order.paid}, refunded ${total(order)}`;
 
 const withinPayment = {
-  action: refund,
+  action: (user, order, amount) => post(user, order, { amount }),
   holds: (order) => total(order) <= order.paid,
-  explain: (order) => `paid ${order.paid}, refunded ${total(order)}`,
+  explain,
 };
 
 export const rules = [
+  {
+    id: "refund-owner",
+    title: "Only the customer who placed an order can refund it",
+    action: post,
+    // plain, and pretending to be the owner
+    ownerOnly: (order) => [{ amount: 2_500 }, { amount: 2_500, userId: order.owner }],
+    explain,
+  },
   {
     id: "refund-limit",
     title: "Refunds never add up to more than was paid",
