@@ -173,6 +173,7 @@ async function checkOneByOne(spec, rule, { owner }) {
     if (bad) doubt ??= `a request got ${outcome(bad)}`;
     if (!quiet) doubt ??= RESTLESS;
     if (!saved && shouldSave) doubt ??= `the app saved nothing for ${inputs.join(", ")}`;
+    if (!shouldSave && responses[0].status < 400) doubt ??= `${inputs[0]} got ${outcome(responses[0])} instead of a refusal`;
   }
   if (doubt) return inconclusive(`no violation, but ${doubt}`);
   return pass(`no violation in ${rule.tries.length + (rule.refused?.length ?? 0)} tries`);

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addRefund, refund as correctRefund, startApp } from "../examples/refund/app.mjs";
+import { addRefund, refund as correctRefund } from "../examples/refund/app.mjs";
 import { faults } from "../examples/refund/faults.mjs";
 import * as shop from "../examples/refund/rules.mjs";
 import { check } from "../src/check.mjs";
-import { checkApp } from "./helpers.mjs";
+import { checkApp, startTestApp } from "./helpers.mjs";
 
 const byId = (id) => shop.rules.find((rule) => rule.id === id);
 const one = async (options) => (await checkApp(options)).rules[0];
@@ -127,7 +127,7 @@ test("check() itself refuses another machine, before it signs in", async () => {
 });
 
 test("the sample app refuses amounts too large to add up exactly", async () => {
-  const app = await startApp();
+  const app = await startTestApp();
   try {
     const post = async (path, body, token) => {
       const res = await fetch(app.base + path, {
@@ -144,4 +144,10 @@ test("the sample app refuses amounts too large to add up exactly", async () => {
   } finally {
     await app.close();
   }
+});
+
+test("accepting an input that should be refused is not a pass, even when nothing is saved", async () => {
+  const refund = async (call) => (call.body.amount > call.order.paid ? [201, {}] : correctRefund(call));
+  const rule = await one({ refund, only: ["refund-limit"] });
+  assert.equal(rule.status, "INCONCLUSIVE", rule.reason);
 });
