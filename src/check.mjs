@@ -3,8 +3,14 @@
 //   FAIL          the app saved something the rule forbids
 //   PASS          nothing forbidden was saved, and the requests really did their work
 //   INCONCLUSIVE  no violation seen, but not enough evidence to call it a pass
+import { setTimeout as sleep } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { client } from "./http.mjs";
+
+// Some apps answer first and save later, so the state has to stay the same this
+// long before it counts. A write that comes even later is missed.
+const QUIET_MS = 500;
+const GIVE_UP_MS = 5_000;
 
 const pass = (reason) => ({ status: "PASS", reason });
 const fail = (reason) => ({ status: "FAIL", reason });
@@ -50,6 +56,22 @@ function holds(rule, state) {
   return answer;
 }
 
+async function settled(spec, owner, resource) {
+  const started = performance.now();
+  let state = await spec.read(owner, resource);
+  let since = performance.now();
+  while (performance.now() - since < QUIET_MS) {
+    if (performance.now() - started > GIVE_UP_MS) throw new Error(`the state was still changing after ${GIVE_UP_MS} ms`);
+    await sleep(50);
+    const next = await spec.read(owner, resource);
+    if (!isDeepStrictEqual(state, next)) {
+      state = next;
+      since = performance.now();
+    }
+  }
+  return state;
+}
+
 // A fresh resource that the rule holds for, before anything is sent.
 async function start(spec, rule, owner) {
   const resource = await spec.setup(owner);
@@ -65,14 +87,14 @@ async function checkOwnerOnly(spec, rule, { owner, other }) {
   for (let i = 0; i < count; i++) {
     const own = await start(spec, rule, owner);
     const ownRes = await rule.action(owner, own.resource, rule.ownerOnly(own.resource)[i]);
-    if (isDeepStrictEqual(own.before, await spec.read(owner, own.resource))) {
+    if (isDeepStrictEqual(own.before, await settled(spec, owner, own.resource))) {
       return inconclusive(`the app saved nothing when the owner sent the request (${outcome(ownRes)})`);
     }
 
     const { resource, before } = await start(spec, rule, owner);
     const input = rule.ownerOnly(resource)[i];
     const res = await rule.action(other, resource, input);
-    const after = await spec.read(owner, resource);
+    const after = await settled(spec, owner, resource);
     if (!isDeepStrictEqual(before, after)) {
       return fail(`another user sent ${JSON.stringify(input)}, got ${outcome(res)}: ${rule.explain(after)}`);
     }
@@ -91,7 +113,7 @@ async function checkOneByOne(spec, rule, { owner }) {
     const { resource, before } = await start(spec, rule, owner);
     const responses = [];
     for (const input of inputs) responses.push(await rule.action(owner, resource, input));
-    const state = await spec.read(owner, resource);
+    const state = await settled(spec, owner, resource);
     if (!holds(rule, state)) return fail(`after ${inputs.join(", ")} one by one: ${rule.explain(state)}`);
     saved ||= !isDeepStrictEqual(before, state);
     doubt ??= responses.find(unclear);
@@ -113,7 +135,7 @@ async function checkTogether(spec, rule, { owner }) {
   for (let round = 1; round <= rounds; round++) {
     const { resource, before } = await start(spec, rule, owner);
     const responses = await Promise.all(Array.from({ length: times }, () => rule.action(owner, resource, input)));
-    const state = await spec.read(owner, resource);
+    const state = await settled(spec, owner, resource);
     if (!holds(rule, state)) return fail(`round ${round}, ${times} times ${input} at once: ${rule.explain(state)}`);
     const bad = responses.find(unclear);
     if (bad) doubt ??= `a request got ${outcome(bad)}`;

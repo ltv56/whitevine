@@ -9,6 +9,7 @@ const refused = {
   limit: [409, { error: "more than was paid" }],
 };
 
+const cachedTotals = new WeakMap();
 const locks = new WeakMap();
 
 // Runs jobs on the same order one after another.
@@ -56,6 +57,37 @@ export const faults = {
     return [201, entry];
   },
 
+  // compares each refund with the payment, not their sum
+  async F5({ order, userId, body }) {
+    if (order.owner !== userId) return refused.owner;
+    if (!validAmount(body.amount)) return refused.amount;
+    if (body.amount > order.paid) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    await gateway();
+    return [201, entry];
+  },
+
+  // lets the total go one cent over
+  async F6({ order, userId, body }) {
+    if (order.owner !== userId) return refused.owner;
+    if (!validAmount(body.amount)) return refused.amount;
+    if (refunded(order) + body.amount > order.paid + 1) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    await gateway();
+    return [201, entry];
+  },
+
+  // checks against a cached total that is refreshed a little later
+  async F7({ order, userId, body }) {
+    if (order.owner !== userId) return refused.owner;
+    if (!validAmount(body.amount)) return refused.amount;
+    if ((cachedTotals.get(order) ?? 0) + body.amount > order.paid) return refused.limit;
+    const entry = addRefund(order, body.amount);
+    setTimeout(() => cachedTotals.set(order, refunded(order)), 100);
+    await gateway();
+    return [201, entry];
+  },
+
   // checks, waits for the gateway, then writes
   async F8({ order, userId, body }) {
     if (order.owner !== userId) return refused.owner;
@@ -75,5 +107,14 @@ export const faults = {
       await gateway();
       return [201, addRefund(order, body.amount)];
     });
+  },
+
+  // answers first and saves later, without checking again
+  async F10({ order, userId, body }) {
+    if (order.owner !== userId) return refused.owner;
+    if (!validAmount(body.amount)) return refused.amount;
+    if (refunded(order) + body.amount > order.paid) return refused.limit;
+    setTimeout(() => addRefund(order, body.amount), 200);
+    return [201, { status: "queued" }];
   },
 };
