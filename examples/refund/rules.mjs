@@ -28,13 +28,23 @@ export async function read(owner, order) {
 
 const refund = (user, order, amount) => user.send("POST", `/orders/${order.id}/refunds`, { amount });
 
+const withinPayment = {
+  action: refund,
+  holds: (order) => total(order) <= order.paid,
+  explain: (order) => `paid ${order.paid}, refunded ${total(order)}`,
+};
+
 export const rules = [
   {
     id: "refund-limit",
     title: "Refunds never add up to more than was paid",
-    action: refund,
     tries: [[7_500, 7_500], [5_000, 5_000, 1], [PAID + 1]],
-    holds: (order) => total(order) <= order.paid,
-    explain: (order) => `paid ${order.paid}, refunded ${total(order)}`,
+    ...withinPayment,
+  },
+  {
+    id: "refund-limit-concurrent",
+    title: "The refund limit holds when requests arrive together",
+    concurrent: { input: 7_500, times: 5, rounds: 5 },
+    ...withinPayment,
   },
 ];
