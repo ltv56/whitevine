@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import http from "node:http";
-import { startApp } from "../examples/refund/app.mjs";
 import { faults } from "../examples/refund/faults.mjs";
+import { onUsablePort, startTestApp } from "./helpers.mjs";
 
 const run = (...args) =>
   new Promise((resolve) => {
@@ -15,7 +15,7 @@ const run = (...args) =>
   });
 
 async function runOn(refund, ...args) {
-  const app = await startApp({ refund });
+  const app = await startTestApp({ refund });
   try {
     return await run("examples/refund/rules.mjs", "--base", app.base, ...args);
   } finally {
@@ -78,9 +78,16 @@ test("exit 2 on a missing rules file or a report that can't be written", async (
 
 test("keeps the path of --base", async () => {
   const paths = [];
-  const server = http.createServer((req, res) => { paths.push(req.url); res.writeHead(404).end(); });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  await run("examples/refund/rules.mjs", "--base", `http://127.0.0.1:${server.address().port}/api/`);
-  await new Promise((resolve) => server.close(resolve));
+  const { base, close } = await onUsablePort(async () => {
+    const server = http.createServer((req, res) => { paths.push(req.url); res.writeHead(404).end(); });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    return {
+      base: `http://127.0.0.1:${server.address().port}`,
+      close: () => new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); }),
+    };
+  });
+  paths.length = 0;
+  await run("examples/refund/rules.mjs", "--base", `${base}/api/`);
+  await close();
   assert.equal(paths[0], "/api/login");
 });

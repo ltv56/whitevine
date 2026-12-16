@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { startApp } from "../examples/refund/app.mjs";
+import { startTestApp } from "../test/helpers.mjs";
 import { faults } from "../examples/refund/faults.mjs";
 import * as shop from "../examples/refund/rules.mjs";
 import { check } from "../src/check.mjs";
@@ -39,7 +39,7 @@ const tools = {
 };
 
 async function runOn(tool, refund) {
-  const app = await startApp({ refund });
+  const app = await startTestApp({ refund });
   const started = performance.now();
   try {
     return { code: await tools[tool](app.base), seconds: (performance.now() - started) / 1000 };
@@ -69,7 +69,7 @@ for (const tool of Object.keys(tools)) {
 
 // Broken setups: the checker must say INCONCLUSIVE, whatever the app is like.
 async function setupExit(spec, { refund, down } = {}) {
-  const app = await startApp({ refund });
+  const app = await startTestApp({ refund });
   if (down) await app.close();
   try {
     return exitCodes[overall((await check({ ...shop, ...spec }, { base: app.base })).rules)];

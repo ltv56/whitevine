@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { startApp } from "../examples/refund/app.mjs";
 import * as shop from "../examples/refund/rules.mjs";
 import { check } from "../src/check.mjs";
-import { checkApp } from "./helpers.mjs";
+import { checkApp, startTestApp } from "./helpers.mjs";
 
 // Every rule has to come back INCONCLUSIVE, with a reason that names the problem.
 function allInconclusive(report, reason) {
@@ -20,7 +19,7 @@ test("login does not work", async () => {
 });
 
 test("the app is not running", async () => {
-  const app = await startApp();
+  const app = await startTestApp();
   await app.close();
   allInconclusive(await check(shop, { base: app.base }), /ECONNREFUSED/);
 });
