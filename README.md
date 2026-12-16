@@ -30,8 +30,9 @@ The rules are in [examples/refund/rules.mjs](examples/refund/rules.mjs).
 
 ## Status
 
-An early experiment, tried on one small sample app. In the [first trial](docs/rule-check.md) it caught all ten broken
-versions of that app, and so did integration tests written by a coding agent that was told the rules.
+An experiment that has ended. The checker caught all ten broken versions of one small sample app, and so did ordinary
+integration tests written by coding agents, even when nobody told them the rules. [The write-up](docs/rule-check.md) has
+the numbers and the limits. If an agent writes your tests, ask it for these cases first.
 
 It only runs against an app on your own machine, with test data, and it never needs your database.
 

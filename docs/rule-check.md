@@ -1,4 +1,4 @@
-# Rule checker: first trial
+# Rule checker: two trials
 
 The rule checker in `src/` runs an app's business rules against a local copy of it, as two users, one by one and at
 once. Each rule comes back `PASS`, `FAIL` or `INCONCLUSIVE`. It reads results through the app's own API.
@@ -29,13 +29,29 @@ second part was not met, so this trial gives no reason to use the checker for ca
 The checker also called all five broken setups inconclusive (failed login, app down, no order, every refund refused,
 requests that did not overlap).
 
+## What if nobody names the rules?
+
+That trial told the agent which rules to protect, so a second one did not. Three agents each got the correct app, minus
+one comment that gave the third rule away, and were asked only to write integration tests for the API. The bar, again
+set beforehand: go on if at least two of the three suites miss three or more of the ten broken apps.
+
+| | Suite 1 | Suite 2 | Suite 3 |
+| --- | ---: | ---: | ---: |
+| Broken apps missed, of 10 | 0 | 0 | 0 |
+| False alarms on the correct app, of 5 runs | 0 | 0 | 0 |
+| Lines | 295 | 301 | 292 |
+| Seconds per run | 1.9 | 5.3 | 6.1 |
+
+All three tested ownership and simultaneous refunds unasked. The bar was not met, so work on the checker stops here.
+
 ## Limits
 
-- One small app, one set of tests, one run per broken app. The same author wrote the broken apps and the checker.
-- The prompt named all three rules, including the one about simultaneous requests. It says nothing about what tests
-  look like when nobody names the rules.
+- One small app in a single file, four test suites, one run per broken app. The same author wrote the broken apps and the
+  checker. A large app, where the rules are harder to see in the code, was not tried.
+- The agents had this project's instructions in their context, which mention race conditions. They were told to ignore
+  them, but it may have helped.
 - The line and time counts had no bar set beforehand. The integration tests cover more cases than the rules file.
 - A save that comes more than 500 ms after the last change is missed. Overlap is measured on the sending side only.
 
-Numbers: [eval/results/2026-12-16.json](../eval/results/2026-12-16.json). Run it again with
+Numbers: [eval/results/](../eval/results/). Run the first trial again with
 `node eval/compare.mjs eval/integration.test.mjs --out <file>` (about 12 minutes).
