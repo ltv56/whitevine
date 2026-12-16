@@ -24,7 +24,7 @@ export async function ensureInstalled() {
   const file = path.join(dir, asset.file);
   if (existsSync(file) && sha256(readFileSync(file)) === asset.sha256) return file;
 
-  const res = await fetch(`${tool.releaseUrl}/${asset.file}`);
+  const res = await fetch(`${tool.releaseUrl}/${asset.file}`, { signal: AbortSignal.timeout(300_000) });
   if (!res.ok) throw new Error(`downloading ${asset.file} failed: HTTP ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
   const got = sha256(bytes);
