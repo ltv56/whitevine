@@ -44,6 +44,13 @@ set beforehand: go on if at least two of the three suites miss three or more of 
 
 All three tested ownership and simultaneous refunds unasked. The bar was not met, so work on the checker stops here.
 
+## After the trials
+
+A code review then found ways for the checker to report a wrong result, such as a pass when the second user was never
+signed in, or when a rule sent no requests. These are fixed, with a test for each. The fixed version was scored again: 0
+of 10 broken apps missed, 0 false alarms in 20 runs, and all five broken setups inconclusive. It now takes 14.8 seconds
+per run. The tables above show the version that was tried.
+
 ## Limits
 
 - One small app in a single file, four test suites, one run per broken app. The same author wrote the broken apps and the
