@@ -26,7 +26,7 @@ async function main() {
   if (!LOCAL.includes(base.hostname)) throw new Error(`whitevine only runs against this machine, not ${base.hostname}`);
 
   const spec = await import(pathToFileURL(path.resolve(positionals[0])).href);
-  const { rules } = await check(spec, { base: base.origin });
+  const { rules } = await check(spec, { base: base.origin + base.pathname.replace(/\/+$/, "") });
   const report = { schema: 1, status: overall(rules), rules };
   console.log(asText(report));
   if (values.json) writeFileSync(values.json, JSON.stringify(report, null, 2) + "\n");
