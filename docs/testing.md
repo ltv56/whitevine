@@ -192,14 +192,14 @@ per-case mount.
 
 ## Cases
 
-| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 |
-| --- | --- | --- | --- |
-| App | Paymenter | Paymenter | Pterodactyl panel |
-| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) |
-| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock |
-| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit |
-| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 |
-| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` |
+| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 |
+| --- | --- | --- | --- | --- |
+| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT |
+| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) |
+| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock |
+| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) |
+| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 |
+| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` |
 
 ### CVE-2026-55219: credit double-spend
 
@@ -253,6 +253,31 @@ HAVING COUNT(a.id) > s.allocation_limit
   a database host, so they are not benched. In v1.12.0 their lock was a query
   builder that never ran (fixed later in PR #5613).
 
+### CVE-2026-86744: asset checkout double-count
+
+Seeds a superuser with an API token and one available asset per round, then
+calls `POST /api/v1/hardware/{id}/checkout` N times at once, checking the asset
+out to that user. The API answers 200 for success and for refusal alike, with the
+outcome in a JSON `status` field, so `succeeded` reads the body.
+
+```sql
+SELECT id, checkout_counter FROM assets WHERE id = {assetId} AND checkout_counter > 1
+```
+
+- v8.7.0 re-reads the asset with `lockForUpdate()` inside the transaction and
+  checks availability again, so the losers get `status: error`.
+- `seed.php` sets up what the image leaves out: Passport keys and a personal
+  access client (for the token), and one `settings` row. Until there is a user
+  and a settings row, Snipe-IT redirects every route but `/health` to `/setup`.
+  Models validate on save and return `false` instead of throwing, so the seed
+  checks the result.
+- The seed runs as `docker`, the user of the Apache workers, so the Passport keys
+  it writes are readable when the token is verified.
+- `API_THROTTLE_PER_MINUTE` is raised in `compose.yml` so the default of 120
+  requests a minute never answers with 429 during a run.
+- The same race exists on other checkout paths (bulk, kits, check-in followed by
+  re-checkout) that are not benched.
+
 ## Results: plain concurrent requests
 
 Sender `node`. Generated with `report.mjs` from `bench/results/2026-12-04/`.
@@ -295,6 +320,24 @@ Paymenter, GHSA-5gmm-hjfj-8ff7. 2026-12-04, commit df8bc2b. 5 sequential rounds,
 | v1.5.7 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
 | v1.5.7 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
 | v1.5.7 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+### snipe-it-cve-2026-86744: Asset checkout double-count
+
+Snipe-IT, GHSA-h992-9438-26v8. Sender: node fetch. 2026-12-07, commit 2392882 (uncommitted changes: this case). 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-07/cve-2026-86744.json`.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| v8.6.3 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| v8.6.3 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 1.5 s |
+| v8.6.3 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 1.4 s |
+| v8.7.0 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| v8.7.0 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 1 | - |
+| v8.7.0 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+The one failed request is round 17 of the patched concurrency 2 run: one request
+got a 200 and the other "other side closed" (a connection the app closed). The
+round held, but it is not a clean held round, because only one of the two
+requests was answered.
 
 ## Results: Race The Web
 
@@ -464,10 +507,15 @@ What the tool reported, in how many rounds:
 
 ## Reading the results
 
-- On all three cases the vulnerable version breaks the invariant in 90% to 100%
+- On all four cases the vulnerable version breaks the invariant in 90% to 100%
   of rounds under concurrency, the sequential control and the patched version
-  never do (the interval for 0/50 is 0% to 7%), and no request failed. The
-  difference between versions is the race, not a broken harness.
+  never do (the interval for 0/50 is 0% to 7%), and one request failed in 2,880
+  (Snipe-IT, see its table). The difference between versions is the race, not a
+  broken harness.
+- The Snipe-IT window is not narrow: 50/50 at both concurrencies, and in the
+  first smoke run all 5 requests of a round got through (`checkout_counter` 5).
+  It is a fourth wide-window case, not one of the narrow ones the plan needs.
+  Race The Web and Schemathesis have not run on it.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
   one update) and the lowest rate, 90% and 92% against 100%. The intervals
   (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
@@ -543,10 +591,10 @@ from plain `fetch` or from Race The Web, trigger the races; a tool that builds
 call sequences from a description does not; and none of the three decides
 without someone writing the rule.
 
-- None of this is a conclusion for gate 1 yet. There are three cases, none has a
-  window much narrower than a few milliseconds, and all three turned out to be
-  races that a plain concurrent test already breaks, so they say little about
-  harder ones.
+- None of this is a conclusion for gate 1 yet. There are four cases (the two
+  baselines ran on the first three), none has a window much narrower than a few
+  milliseconds, and all of them turned out to be races that a plain concurrent
+  test already breaks, so they say little about harder ones.
 
 ## Files
 
@@ -562,4 +610,5 @@ without someone writing the rule.
   `cases/cve-2026-55219`, `cases/cve-2026-71537`
 - `bench/pterodactyl`: `compose.yml` (panel, MariaDB, Redis), `Dockerfile`,
   `cases/cve-2025-69198`
+- `bench/snipe-it`: `compose.yml` (app, MariaDB), `cases/cve-2026-86744`
 - `bench/results`: result files, one folder per day
