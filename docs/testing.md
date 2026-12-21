@@ -148,6 +148,15 @@ is a POST whose body carries a signed snapshot taken from the HTML of an earlier
 GET, which no OpenAPI link can express, so the stateful phase only has something
 to chain because the operation links to itself.
 
+The four newer cases publish no OpenAPI document either (Cloudreve's
+`/openapi.json` answers with its web app's fallback page). Snipe-IT, AVideo and
+Cloudreve got one hand-written operation each, 60, 54 and 64 lines; Filament
+reuses the Paymenter Livewire description and adds 12 lines, mainly to pin the
+`Host` header, because Livewire answers 404 to a snapshot replayed under another
+Host. AVideo's description pins one session, so all of the tool's requests share
+it; Cloudreve's lets the tool pick the file path inside the account's own
+namespace and pins only the size.
+
 What each column of the Schemathesis tables means:
 
 - **Broken**: rounds where the invariant broke. This says whether the race
@@ -514,7 +523,8 @@ check. The invariant holds on it, but it says nothing about the check itself
 ## Results: Race The Web
 
 Sender `race-the-web`. Generated with `report.mjs` from
-`bench/results/2026-12-05/race-the-web/`. The detector tables score what can be
+`bench/results/2026-12-05/race-the-web/` (the first three cases) and
+`bench/results/2026-12-09/race-the-web/` (the other four). The detector tables score what can be
 read from the responses alone against the SQL invariant: **caught** is the share
 of broken rounds a detector flagged, **false alarms** the share of held rounds it
 flagged.
@@ -609,13 +619,138 @@ Response-only detectors, scored against the invariant:
 | v1.5.7 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
 | v1.5.7 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
 
+### snipe-it-cve-2026-86744: Asset checkout double-count
+
+Snipe-IT, GHSA-h992-9438-26v8. Sender: Race The Web 2.0.1. 2026-12-08, commit 9634f97. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| v8.6.3 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| v8.6.3 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 1.3 s |
+| v8.6.3 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 1.4 s |
+| v8.7.0 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| v8.7.0 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| v8.7.0 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Response-only detectors, scored against the invariant:
+
+| Version | Mode | Detector flags a round when | Caught (broken rounds flagged) | False alarms (held rounds flagged) |
+| --- | --- | --- | --- | --- |
+| v8.6.3 (vulnerable) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| v8.6.3 (vulnerable) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| v8.6.3 (vulnerable) | concurrency 2 | more than one distinct response | 0/50 (0%-7%) | - |
+| v8.6.3 (vulnerable) | concurrency 2 | more successes than allowed | 50/50 (93%-100%) | - |
+| v8.6.3 (vulnerable) | concurrency 5 | more than one distinct response | 0/50 (0%-7%) | - |
+| v8.6.3 (vulnerable) | concurrency 5 | more successes than allowed | 50/50 (93%-100%) | - |
+| v8.7.0 (patched) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| v8.7.0 (patched) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| v8.7.0 (patched) | concurrency 2 | more than one distinct response | - | 50/50 (93%-100%) |
+| v8.7.0 (patched) | concurrency 2 | more successes than allowed | - | 0/50 (0%-7%) |
+| v8.7.0 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
+| v8.7.0 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
+
+### avideo-cve-2026-34368: Wallet transfer double-spend
+
+AVideo, GHSA-h54m-c522-h6qr. Sender: Race The Web 2.0.1. 2026-12-08, commit 9634f97. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 1.1 s |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 1.2 s |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Response-only detectors, scored against the invariant:
+
+| Version | Mode | Detector flags a round when | Caught (broken rounds flagged) | False alarms (held rounds flagged) |
+| --- | --- | --- | --- | --- |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 2 | more than one distinct response | 0/50 (0%-7%) | - |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 2 | more successes than allowed | 50/50 (93%-100%) | - |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 5 | more than one distinct response | 0/50 (0%-7%) | - |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | concurrency 5 | more successes than allowed | 50/50 (93%-100%) | - |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 2 | more than one distinct response | - | 50/50 (93%-100%) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 2 | more successes than allowed | - | 0/50 (0%-7%) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
+
+### cloudreve-cve-2026-77633: Storage quota TOCTOU bypass
+
+Cloudreve, GHSA-xj3h-wwxq-gfcj. Sender: Race The Web 2.0.1. 2026-12-08, commit 9634f97. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.17.0 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.17.0 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 0.9 s |
+| 4.17.0 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 0.9 s |
+| 4.18.0 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.18.0 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 4.18.0 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Response-only detectors, scored against the invariant:
+
+| Version | Mode | Detector flags a round when | Caught (broken rounds flagged) | False alarms (held rounds flagged) |
+| --- | --- | --- | --- | --- |
+| 4.17.0 (vulnerable) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 4.17.0 (vulnerable) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 4.17.0 (vulnerable) | concurrency 2 | more than one distinct response | 50/50 (93%-100%) | - |
+| 4.17.0 (vulnerable) | concurrency 2 | more successes than allowed | 50/50 (93%-100%) | - |
+| 4.17.0 (vulnerable) | concurrency 5 | more than one distinct response | 50/50 (93%-100%) | - |
+| 4.17.0 (vulnerable) | concurrency 5 | more successes than allowed | 50/50 (93%-100%) | - |
+| 4.18.0 (patched) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 4.18.0 (patched) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 4.18.0 (patched) | concurrency 2 | more than one distinct response | - | 50/50 (93%-100%) |
+| 4.18.0 (patched) | concurrency 2 | more successes than allowed | - | 0/50 (0%-7%) |
+| 4.18.0 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
+| 4.18.0 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
+
+### filament-cve-2026-48505: MFA recovery code reuse
+
+Filament, GHSA-mc5j-f6wx-h9qh. Sender: Race The Web 2.0.1. 2026-12-08, commit 9634f97. 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 4.11.4 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.11.4 (vulnerable) | concurrency 2 | 49/50 | 98% | 90%-100% | 0 | 2.4 s |
+| 4.11.4 (vulnerable) | concurrency 5 | 50/50 | 100% | 93%-100% | 0 | 2.5 s |
+| 4.11.5 (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 4.11.5 (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 4.11.5 (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+Response-only detectors, scored against the invariant:
+
+| Version | Mode | Detector flags a round when | Caught (broken rounds flagged) | False alarms (held rounds flagged) |
+| --- | --- | --- | --- | --- |
+| 4.11.4 (vulnerable) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 4.11.4 (vulnerable) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 4.11.4 (vulnerable) | concurrency 2 | more than one distinct response | 0/49 (0%-7%) | 1/1 (21%-100%) |
+| 4.11.4 (vulnerable) | concurrency 2 | more successes than allowed | 49/49 (93%-100%) | 0/1 (0%-79%) |
+| 4.11.4 (vulnerable) | concurrency 5 | more than one distinct response | 4/50 (3%-19%) | - |
+| 4.11.4 (vulnerable) | concurrency 5 | more successes than allowed | 50/50 (93%-100%) | - |
+| 4.11.5 (patched) | sequential | more than one distinct response | - | 5/5 (57%-100%) |
+| 4.11.5 (patched) | sequential | more successes than allowed | - | 0/5 (0%-43%) |
+| 4.11.5 (patched) | concurrency 2 | more than one distinct response | - | 50/50 (93%-100%) |
+| 4.11.5 (patched) | concurrency 2 | more successes than allowed | - | 0/50 (0%-7%) |
+| 4.11.5 (patched) | concurrency 5 | more than one distinct response | - | 50/50 (93%-100%) |
+| 4.11.5 (patched) | concurrency 5 | more successes than allowed | - | 0/50 (0%-7%) |
+
 ## Results: Schemathesis
 
 Harness `bench/baselines/schemathesis/run.mjs`. Generated with `report.mjs` from
 `bench/results/2026-12-06/schemathesis/`. The first full attempt on Pterodactyl
 stopped with exit 2 when a warm-up request met a connection the app had closed
 while idle; warm-up now ignores failed requests and the run was repeated from
-the start.
+the start. The first run on AVideo stopped in round 2 the same way: a round's
+login met a keep-alive connection Apache had closed, and `fetch` cannot replay a
+POST. The harness now retries a round's login up to twice on that transport
+error (anything else still stops the run), the retry fired during the full run
+too, and the run was repeated from the start. The four newer cases are in
+`bench/results/2026-12-09/schemathesis/`.
 
 ### pterodactyl-cve-2025-69198: Server allocation limit
 
@@ -677,6 +812,86 @@ What the tool reported, in how many rounds:
 | v1.5.7 (patched) | stateful | ST201 Schema-violating request accepted (20/20) |
 | v1.5.7 (patched) | parallel | ST201 Schema-violating request accepted (20/20) |
 
+### snipe-it-cve-2026-86744: Asset checkout double-count
+
+Snipe-IT, GHSA-h992-9438-26v8. Tool: Schemathesis 4.35.0. 2026-12-08, commit 9634f97 (uncommitted changes). 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| v8.6.3 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 227 | 2 | 20/20 | 0/0 |
+| v8.6.3 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 298 | 2 | 20/20 | 0/0 |
+| v8.7.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 227 | 2 | 20/20 | 0/0 |
+| v8.7.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 298 | 3 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| v8.6.3 (vulnerable) | stateful | ST201 Schema-violating request accepted (20/20); ST202 Schema-valid request rejected (12/20) |
+| v8.6.3 (vulnerable) | parallel | ST201 Schema-violating request accepted (20/20); ST202 Schema-valid request rejected (14/20) |
+| v8.7.0 (patched) | stateful | ST201 Schema-violating request accepted (20/20); ST202 Schema-valid request rejected (12/20) |
+| v8.7.0 (patched) | parallel | ST201 Schema-violating request accepted (20/20); ST202 Schema-valid request rejected (14/20) |
+
+### avideo-cve-2026-34368: Wallet transfer double-spend
+
+AVideo, GHSA-h54m-c522-h6qr. Tool: Schemathesis 4.35.0. 2026-12-08, commit 783c849 (uncommitted changes). 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 181 | 2 | 20/20 | 0/0 |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 272 | 2 | 20/20 | 0/0 |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 181 | 2 | 20/20 | 0/0 |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 272 | 2 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | stateful | ST201 Schema-violating request accepted (20/20) |
+| 6e8a673eed07be5628d0b60fbfabd171f3ce74c9 (vulnerable) | parallel | ST201 Schema-violating request accepted (20/20) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | stateful | ST201 Schema-violating request accepted (20/20) |
+| 34132ad5159784bfc7ba0d7634bb5c79b769202d (patched) | parallel | ST201 Schema-violating request accepted (20/20) |
+
+### cloudreve-cve-2026-77633: Storage quota TOCTOU bypass
+
+Cloudreve, GHSA-xj3h-wwxq-gfcj. Tool: Schemathesis 4.35.0. 2026-12-08, commit 783c849 (uncommitted changes). 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4.17.0 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 365 | 3 | 20/20 | 0/0 |
+| 4.17.0 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 412 | 2 | 20/20 | 0/0 |
+| 4.18.0 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 361 | 3 | 20/20 | 0/0 |
+| 4.18.0 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 412 | 3 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| 4.17.0 (vulnerable) | stateful | ST401 API accepts requests without authentication (20/20); ST201 Schema-violating request accepted (20/20) |
+| 4.17.0 (vulnerable) | parallel | ST401 API accepts requests without authentication (20/20); ST201 Schema-violating request accepted (20/20) |
+| 4.18.0 (patched) | stateful | ST401 API accepts requests without authentication (20/20); ST201 Schema-violating request accepted (20/20) |
+| 4.18.0 (patched) | parallel | ST401 API accepts requests without authentication (20/20); ST201 Schema-violating request accepted (20/20) |
+
+### filament-cve-2026-48505: MFA recovery code reuse
+
+Filament, GHSA-mc5j-f6wx-h9qh. Tool: Schemathesis 4.35.0. 2026-12-08, commit 783c849 (uncommitted changes). 20 rounds per configuration, --max-examples 30, `parallel` is --workers 5, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2.
+
+| Version | Configuration | Broken | Rate | 95% CI | Rounds with effect | Target requests per round | Most successes in flight together | Flagged by the tool | Flagged when broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 4.11.4 (vulnerable) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 12 | 1 | 20/20 | 0/0 |
+| 4.11.4 (vulnerable) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 23 | 1 | 20/20 | 0/0 |
+| 4.11.5 (patched) | stateful | 0/20 | 0% | 0%-16% | 20/20 | 12 | 1 | 20/20 | 0/0 |
+| 4.11.5 (patched) | parallel | 0/20 | 0% | 0%-16% | 20/20 | 23 | 1 | 20/20 | 0/0 |
+
+What the tool reported, in how many rounds:
+
+| Version | Configuration | Failures |
+| --- | --- | --- |
+| 4.11.4 (vulnerable) | stateful | ST202 Schema-valid request rejected (20/20); ST201 Schema-violating request accepted (19/20) |
+| 4.11.4 (vulnerable) | parallel | ST202 Schema-valid request rejected (20/20); ST201 Schema-violating request accepted (20/20) |
+| 4.11.5 (patched) | stateful | ST202 Schema-valid request rejected (20/20); ST201 Schema-violating request accepted (19/20) |
+| 4.11.5 (patched) | parallel | ST202 Schema-valid request rejected (20/20); ST201 Schema-violating request accepted (20/20) |
+
 ## Reading the results
 
 - On all seven cases the vulnerable version breaks the invariant in 90% to 100%
@@ -688,8 +903,8 @@ What the tool reported, in how many rounds:
   Cloudreve and Filament broke 50/50 at both concurrencies (and Snipe-IT's
   first smoke run let all 5 requests through, `checkout_counter` 5), and
   AVideo broke 50/50 at concurrency 2 and 48/50 at concurrency 5 (20/20 in the
-  c5 probe). None counts as a narrow-window case (<20% at c5). Race The Web and
-  Schemathesis have not run on them yet.
+  c5 probe). None counts as a narrow-window case (<20% at c5). Both baselines ran on them
+  too, see below.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
   one update) and the lowest rate, 90% and 92% against 100%. The intervals
   (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
@@ -729,7 +944,26 @@ so this is not a same-run comparison):
   downgrade case has no held concurrent round on the vulnerable version, so
   `excess` looked perfect; the sequential control was added to the scoring after
   seeing that. The detectors themselves were not changed.
-Schemathesis (20 rounds per configuration, 12 configurations):
+Race The Web on the other four cases (50 rounds per concurrency; the plain runs
+were made separately, so this is not a same-run comparison):
+
+- **It triggers all four races and keeps up with the plain sender.** At
+  concurrency 5 it broke the invariant in 50/50 rounds on Snipe-IT, AVideo,
+  Cloudreve and Filament; at concurrency 2 in 50/50, 50/50, 50/50 and 49/50. The
+  patched versions stayed at 0/50, the sequential controls at 0/5, and no
+  request failed. The plain sender got 48/50 on AVideo at concurrency 5 (here
+  50/50) and the same elsewhere; the gap seen on the credit case did not repeat.
+- **`excess` again separates the versions, `diff` again does not.** `excess` flagged
+  every broken round (49/49 at concurrency 2 on Filament, 50/50 in the other
+  cells) and none of the 400 concurrent rounds of the patched versions. `diff`
+  flagged all 400 of those patched rounds (winner and loser answer differently),
+  and missed the break on Snipe-IT and AVideo (0/50 in every cell: both accepted
+  requests got the same reply) and on Filament (0/49 at concurrency 2, 4/50 at
+  concurrency 5); only on Cloudreve did it catch 50/50. It also flags all 5
+  sequential rounds of the four vulnerable versions, where nothing is wrong.
+
+Schemathesis (20 rounds per configuration, 12 configurations on the first three
+cases; the other four follow after these bullets):
 
 - **It never made the invariant break.** 0/20 in every cell, 95% CI 0% to 16%,
   on the vulnerable and the patched versions alike; plain concurrent requests
@@ -760,15 +994,39 @@ Schemathesis (20 rounds per configuration, 12 configurations):
   fixtures, and no `st fuzz` (its multi-step scenario mode) or larger budgets.
   0/20 says this setup did not trigger the races, not that no setup can.
 
-Side by side, on these three cases: many identical requests at once, whether
+Schemathesis on the other four cases (16 configurations):
+
+- **It never made the invariant break there either.** 0/20 in every cell, 95% CI
+  0% to 16%, on the vulnerable and the patched versions alike. The guard held in
+  all 320 rounds, so it did reach the action (559 of 560 rounds over the seven
+  cases).
+- **On Snipe-IT, AVideo and Cloudreve its requests overlapped** (2 or 3
+  successes in flight together in every cell, 181 to 412 target requests per
+  round), but every reply there is an HTTP 200, refusals included, so this shows
+  overlap, not two accepted requests. The invariant still never broke.
+- **On Filament it landed exactly one login per round**: 20 `200`s per cell and
+  every other request a `419` (223 of 243 in the stateful cells, 446 of 466 in
+  the parallel ones). The first login regenerates the session its pinned cookie
+  belongs to, so the rest carry a stale token and never reach the recovery-code
+  check; at most one successful request was in flight at a time.
+- **What it flagged again carries no signal.** A failure in 320 of 320 rounds,
+  the same on both versions: ST201 and ST202 on Snipe-IT and Filament, ST201 on
+  AVideo, ST401 ("API accepts requests without authentication") and ST201 on
+  Cloudreve. That is 553 flagged rounds of 560 over the seven cases. The ST401
+  finding on Cloudreve was not investigated.
+- On Cloudreve, one request per cell got no response and the tool counted one
+  error in that round (a different round in each cell; not investigated).
+
+Side by side, on these seven cases: many identical requests at once, whether
 from plain `fetch` or from Race The Web, trigger the races; a tool that builds
 call sequences from a description does not; and none of the three decides
 without someone writing the rule.
 
-- None of this is a conclusion for gate 1 yet. There are five cases (the two
-  baselines ran on the first three), none has a window much narrower than a few
-  milliseconds, and all of them turned out to be races that a plain concurrent
-  test already breaks, so they say little about harder ones.
+- None of this is a conclusion for gate 1 yet. There are seven cases and both
+  baselines ran on all of them. None has a window much narrower than a few
+  milliseconds (none broke in under 20% of rounds at concurrency 5), and all of
+  them turned out to be races that a plain concurrent test already breaks, so
+  they say little about harder ones. The go/no-go rule is not written yet.
 
 ## Files
 

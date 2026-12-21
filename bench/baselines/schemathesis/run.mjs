@@ -89,6 +89,21 @@ const work = mkdtempSync(path.join(workRoot, "run-"));
 const query = (sql, seed) => env.exec(spec.sql.service, [...spec.sql.command, bind(sql, seed)]).trim();
 const lastLine = (text) => text.trim().split("\n").at(-1);
 
+// A round's login runs right after a long tool run, and the web server may have closed
+// the idle keep-alive socket fetch picks up (Apache does, AVideo's case); fetch can't
+// replay a POST on a socket closed under it. Only that transport error is retried, on a
+// fresh connection, and any other error (or a third failure) still stops the run.
+async function prepareRound(args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await attack.prepare(args);
+    } catch (err) {
+      if (attempt >= 3 || !String(err?.message).includes("fetch failed")) throw err;
+      console.log(`  prepare: ${err.cause?.code ?? "fetch failed"}, retrying (${attempt}/2)`);
+    }
+  }
+}
+
 // The most requests of a list that were in flight at the same time (HAR start + time).
 function maxInFlight(entries) {
   const edges = entries.flatMap((e) => {
@@ -136,7 +151,7 @@ async function runConfig(config) {
   for (let round = 1; round <= rounds; round++) {
     const seedCommand = spec.seed.command.map((arg) => arg.replaceAll("{concurrency}", String(width)));
     const seed = JSON.parse(lastLine(env.exec(spec.seed.service, seedCommand, spec.seed.user)));
-    const { requests } = await attack.prepare({ base: env.base, seed, concurrency: width });
+    const { requests } = await prepareRound({ base: env.base, seed, concurrency: width });
     const { openapi, headers, target } = described.build({ seed, requests });
     writeFileSync(path.join(work, "openapi.json"), JSON.stringify(openapi, null, 2));
 
