@@ -192,14 +192,14 @@ per-case mount.
 
 ## Cases
 
-| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 |
-| --- | --- | --- | --- | --- |
-| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT |
-| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) |
-| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock |
-| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) |
-| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 |
-| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` |
+| | CVE-2026-55219 | CVE-2026-71537 | CVE-2025-69198 | CVE-2026-86744 | CVE-2026-34368 |
+| --- | --- | --- | --- | --- | --- |
+| App | Paymenter | Paymenter | Pterodactyl panel | Snipe-IT | AVideo |
+| Advisory | [GHSA-pgcq-8grm-5rx9](https://github.com/advisories/GHSA-pgcq-8grm-5rx9) | [GHSA-5gmm-hjfj-8ff7](https://github.com/advisories/GHSA-5gmm-hjfj-8ff7) | [GHSA-jw2v-cq5x-q68g](https://github.com/advisories/GHSA-jw2v-cq5x-q68g) | [GHSA-h992-9438-26v8](https://github.com/grokability/snipe-it/security/advisories/GHSA-h992-9438-26v8) | [GHSA-h54m-c522-h6qr](https://github.com/advisories/GHSA-h54m-c522-h6qr) |
+| Bug | `payWithCredit()` calls `lockForUpdate()` outside a transaction, so the lock does nothing on MySQL/MariaDB | `doUpgrade()` checks for a pending upgrade, then refunds credit, with no transaction or lock | the allocation endpoint checks `count() >= allocation_limit`, then looks up and assigns a free allocation, with no lock | the API checkout calls `availableForCheckout()` on an unlocked read, then runs `checkOut()` in a transaction that takes no row lock | `YPTWallet::transferBalance()` reads the sender's balance, checks it and updates both wallets with no transaction or lock |
+| Impact | credit that covers one invoice pays several | one downgrade refunds credit several times | a server gets more allocations than its limit | one asset is checked out several times: `checkout_counter` and the checkout history double-count (the assignee stays single) | one wallet balance is transferred several times, crediting the receiver more than the sender held |
+| Vulnerable / patched | v1.5.4 / v1.5.5 | v1.5.6 / v1.5.7 | v1.11.11 / v1.12.0 | v8.6.3 / v8.7.0 | `6e8a673` / `34132ad` |
+| Case folder | `bench/paymenter/cases/cve-2026-55219` | `bench/paymenter/cases/cve-2026-71537` | `bench/pterodactyl/cases/cve-2025-69198` | `bench/snipe-it/cases/cve-2026-86744` | `bench/avideo/cases/cve-2026-34368` |
 
 ### CVE-2026-55219: credit double-spend
 
@@ -278,6 +278,35 @@ SELECT id, checkout_counter FROM assets WHERE id = {assetId} AND checkout_counte
 - The same race exists on other checkout paths (bulk, kits, check-in followed by
   re-checkout) that are not benched.
 
+### CVE-2026-34368: wallet transfer double-spend
+
+Seeds a sender with a balance of 10 and a receiver with a balance of 0 per
+round, opens N independent login sessions for the sender, requests `/captcha` on
+each session, then calls `POST /plugin/YPTWallet/view/transferFunds.json.php`
+for the full amount of 10 at once. The endpoint returns 200 for both success and
+refusal, with the outcome in JSON `error`, so `succeeded` checks
+`error === false`.
+
+```sql
+SELECT users_id, balance FROM wallet WHERE users_id = {receiverId} AND balance > {amount}
+```
+
+- AVideo has no release tag next to the fix (`v26.0` is 83 commits behind and
+  `v29.0` is hundreds ahead), so `Dockerfile` builds directly from commit
+  `6e8a673` (parent of the fix) and `34132ad` (the fix).
+- `34132ad` wraps `YPTWallet::transferBalance()` in a transaction and locks both
+  wallet rows with `SELECT ... FOR UPDATE` (`Wallet::getFromUserForUpdate()`).
+  It also consumes `$_SESSION['palavra']` after a valid captcha check; giving
+  each concurrent request its own session and `/captcha` call ensures this case
+  measures the wallet lock rather than captcha reuse.
+- The sender is seeded with `isAdmin = 1` only to use `objects/captcha.php`'s
+  admin bypass (visiting `/captcha` sets the session word to `"admin"`, standing
+  in for OCR identically on both commits).
+- `bootstrap.php` loads `install/database.sql`, `plugin/Cache/install/install.sql`
+  (needed so the first HTTP request doesn't hit `CachesInDB`'s lazy table
+  creation `die()`), and `plugin/YPTWallet/install/install.sql`, inserts the
+  minimum site rows and activates `YPTWallet`, with DDOS throttling disabled.
+
 ## Results: plain concurrent requests
 
 Sender `node`. Generated with `report.mjs` from `bench/results/2026-12-04/`.
@@ -338,6 +367,25 @@ The one failed request is round 17 of the patched concurrency 2 run: one request
 got a 200 and the other "other side closed" (a connection the app closed). The
 round held, but it is not a clean held round, because only one of the two
 requests was answered.
+
+### avideo-cve-2026-34368: Wallet transfer double-spend
+
+AVideo, GHSA-h54m-c522-h6qr. Sender: node fetch. 2026-12-08, commit d3bbc42 (uncommitted changes: this case). 5 sequential rounds, 50 rounds per concurrency, 6s warm-up. Windows_NT 10.0.26300 x64, 16 CPUs, 16 GB, Docker 29.9.2. Result file `bench/results/2026-12-08/cve-2026-34368.json`.
+
+| Version | Mode | Broken | Rate | 95% CI | Failed requests | First violation |
+| --- | --- | --- | --- | --- | --- | --- |
+| 6e8a673 (vulnerable) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 6e8a673 (vulnerable) | concurrency 2 | 50/50 | 100% | 93%-100% | 0 | 1.1 s |
+| 6e8a673 (vulnerable) | concurrency 5 | 48/50 | 96% | 87%-99% | 0 | 1.7 s |
+| 34132ad (patched) | sequential | 0/5 | 0% | 0%-43% | 0 | - |
+| 34132ad (patched) | concurrency 2 | 0/50 | 0% | 0%-7% | 0 | - |
+| 34132ad (patched) | concurrency 5 | 0/50 | 0% | 0%-7% | 0 | - |
+
+On the vulnerable concurrency 5 run, the receiver's balance reached up to 40
+from a starting balance of 10. Of the two rounds that held, round 16 had only
+one accepted transfer, while in round 35 all five requests returned
+`error: false` but concurrent updates to the receiver's row overwrote each other
+and left its balance at 10 (a lost update on the receiver side).
 
 ## Results: Race The Web
 
@@ -507,15 +555,16 @@ What the tool reported, in how many rounds:
 
 ## Reading the results
 
-- On all four cases the vulnerable version breaks the invariant in 90% to 100%
+- On all five cases the vulnerable version breaks the invariant in 90% to 100%
   of rounds under concurrency, the sequential control and the patched version
-  never do (the interval for 0/50 is 0% to 7%), and one request failed in 2,880
+  never do (the interval for 0/50 is 0% to 7%), and one request failed in 3,600
   (Snipe-IT, see its table). The difference between versions is the race, not a
   broken harness.
-- The Snipe-IT window is not narrow: 50/50 at both concurrencies, and in the
-  first smoke run all 5 requests of a round got through (`checkout_counter` 5).
-  It is a fourth wide-window case, not one of the narrow ones the plan needs.
-  Race The Web and Schemathesis have not run on it.
+- Both Snipe-IT and AVideo are wide-window cases: Snipe-IT broke 50/50 at both
+  concurrencies (and all 5 requests got through in the first smoke run,
+  `checkout_counter` 5), and AVideo broke 50/50 at concurrency 2 and 48/50 at
+  concurrency 5 (20/20 in the c5 probe). Neither counts as a narrow-window case
+  (<20% at c5). Race The Web and Schemathesis have not run on them yet.
 - The Pterodactyl race has the narrowest window (one check, one lookup query,
   one update) and the lowest rate, 90% and 92% against 100%. The intervals
   (79% to 96% against 93% to 100%) barely overlap, so a narrower window costs
@@ -591,7 +640,7 @@ from plain `fetch` or from Race The Web, trigger the races; a tool that builds
 call sequences from a description does not; and none of the three decides
 without someone writing the rule.
 
-- None of this is a conclusion for gate 1 yet. There are four cases (the two
+- None of this is a conclusion for gate 1 yet. There are five cases (the two
   baselines ran on the first three), none has a window much narrower than a few
   milliseconds, and all of them turned out to be races that a plain concurrent
   test already breaks, so they say little about harder ones.
@@ -611,4 +660,6 @@ without someone writing the rule.
 - `bench/pterodactyl`: `compose.yml` (panel, MariaDB, Redis), `Dockerfile`,
   `cases/cve-2025-69198`
 - `bench/snipe-it`: `compose.yml` (app, MariaDB), `cases/cve-2026-86744`
+- `bench/avideo`: `compose.yml` (app, MariaDB), `Dockerfile`, `bootstrap.php`,
+  `entrypoint.sh`, `bench-health.php`, `cases/cve-2026-34368`
 - `bench/results`: result files, one folder per day
