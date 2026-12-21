@@ -1,0 +1,36 @@
+name: wv-bench-avideo
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: avideo
+      MARIADB_USER: avideo
+      MARIADB_PASSWORD: bench
+      MARIADB_ROOT_PASSWORD: bench
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  app:
+    build:
+      context: .
+      args:
+        AVIDEO_COMMIT: ${AVIDEO_COMMIT:-6e8a673eed07be5628d0b60fbfabd171f3ce74c9}
+    image: wv-bench-avideo:${AVIDEO_COMMIT:-6e8a673eed07be5628d0b60fbfabd171f3ce74c9}
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./cases:/bench/cases:ro
+    ports:
+      - "127.0.0.1:${APP_PORT:-8110}:80"
+    environment:
+      APP_URL: http://127.0.0.1:${APP_PORT:-8110}/
+      DB_MYSQL_HOST: db
+      DB_MYSQL_PORT: "3306"
+      DB_MYSQL_NAME: avideo
+      DB_MYSQL_USER: avideo
+      DB_MYSQL_PASSWORD: bench
+      SYSTEM_ADMIN_PASSWORD: whitevine-bench-admin

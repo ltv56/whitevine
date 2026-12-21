@@ -1,0 +1,19 @@
+{
+  "name": "Race The Web",
+  "version": "2.0.1",
+  "license": "MIT",
+  "source": "https://github.com/TheHackerDev/race-the-web",
+  "tag": "2.0.1",
+  "commit": "e53f84813a826beb49debb723c54d5c456a697d4",
+  "releaseUrl": "https://github.com/TheHackerDev/race-the-web/releases/download/2.0.1",
+  "assets": {
+    "win32-x64": {
+      "file": "race-the-web_2.0.1_win64.exe",
+      "sha256": "3da361c394198ee133e4b1ed484c56469c39bd8ecc1411bfb5ca2f4611bcf830"
+    },
+    "linux-x64": {
+      "file": "race-the-web_2.0.1_lin64.bin",
+      "sha256": "110f7e8dbe7fab3afdae5434062114896ff77e583be21366a1d68c580ef3dd8c"
+    }
+  }
+}
