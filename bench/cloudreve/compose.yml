@@ -1,0 +1,34 @@
+name: wv-bench-cloudreve
+
+services:
+  db:
+    image: mariadb:11.4
+    environment:
+      MARIADB_DATABASE: cloudreve
+      MARIADB_USER: cloudreve
+      MARIADB_PASSWORD: bench
+      MARIADB_ROOT_PASSWORD: bench
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      retries: 40
+
+  # Pre-built official image, picked by release tag (no from-source build needed,
+  # unlike AVideo: Cloudreve publishes a tag right at the fix commit, 4.18.0).
+  app:
+    image: cloudreve/cloudreve:${CLOUDREVE_VERSION:-4.17.0}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_PORT:-8120}:5212"
+    environment:
+      # No CR_CONF_Redis.Server: the app falls back to an embedded file-backed
+      # KV store (application/dependency/dependency.go KV()) when unset, so a
+      # Redis container isn't needed for a single bench instance.
+      CR_CONF_Database.Type: mysql
+      CR_CONF_Database.Host: db
+      CR_CONF_Database.Port: "3306"
+      CR_CONF_Database.Name: cloudreve
+      CR_CONF_Database.User: cloudreve
+      CR_CONF_Database.Password: bench
